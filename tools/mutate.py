@@ -1,0 +1,52 @@
+"""Plant one bug at a time in a copy of the chip and check that the proofs or tests notice.
+Usage: python3 tools/mutate.py   (needs yowasp-yosys, z3 and everything the tests need)"""
+import re, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+ROOT = Path(__file__).resolve().parent.parent
+BUGS = [  # file, original text, broken text
+    ("engine.v", "(half ? {1'b0,period[15:1]} : period) - 16'd1; pend", "(half ? {1'b0,period[15:1]} : period); pend"),
+    ("engine.v", "tmr  <= tick ? period-16'd1", "tmr  <= tick ? period"),
+    ("engine.v", "(op==PULL & tx_empty) |", ""),
+    ("engine.v", "| (op==PUSH & rx_full)", ""),
+    ("engine.v", "oe[pin]  <= ~(ir[3] & bit_out);", "oe[pin]  <= 1'b1;"),
+    ("engine.v", "if (go & at & pend) late <= 1'b1;", ""),
+    ("engine.v", "3'd6: taken = ~pins[jpin];", "3'd6: taken = pins[jpin];"),
+    ("engine.v", "(rxsr[7:1] == match[7:1])", "(rxsr[7:2] == match[7:2])"),
+    ("engine.v", "pins[trap_lpin] == trap_lvl & prev", "1'b1 | prev"),
+    ("engine.v", "wire bit_out = ir[4] ? txsr[7] : txsr[0];", "wire bit_out = txsr[0];"),
+    ("engine.v", "pend<=0; tmr<=period-16'd1; oe<=0;", "pend<=0; tmr<=period-16'd1;"),
+    ("engine.v", "assign full=count[2];", "assign full=1'b0;"),
+    ("project.v", "d1=ee[15:8]&mask[1]", "d1=ee[15:8]"),
+    ("project.v", "d0=ee[7:0]&mask[0]", "d0=ee[7:0]"),
+    ("project.v", ".pop(rd_start&fsel)", ".pop(we&fsel)"),
+    ("project.v", "cpop & cbyte==2", "cpop & cbyte==1"),
+    ("listener.v", "dt <= hit ? 16'd1", "dt <= hit ? 16'd0"),
+    ("listener.v", "armed & hit & count!=FULL", "armed & hit"),
+    ("listener.v", "if (~&edges[i]) edges[i]<=edges[i]+16'd1;", "if (armed && count!=FULL) edges[i]<=edges[i]+16'd1;"),
+    ("listener.v", "(sel==2) ? 3'd3 : 3'd7", "3'd0"),
+    ("listener.v", "dt >= {quiet,8'd0}", "1'b1"),
+    ("listener.v", "|(chg & watch)", "|chg"),
+]
+sh = lambda cmd, cwd: subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
+def trial(bug):
+    f, old, new = bug
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t) / "p"; shutil.copytree(ROOT, d, ignore=shutil.ignore_patterns("sim_build", "engine_*", ".git", "*.fst"))
+        s = (d / "src" / f).read_text(); assert s.count(old) == 1, f"text not unique: {old}"
+        (d / "src" / f).write_text(s.replace(old, new)); caught = []
+        if f == "engine.v":
+            r = sh('yowasp-sby --yosys "$(which yowasp-yosys)" --smtbmc "$(which yowasp-yosys-smtbmc)" -f engine.sby prove', d / "formal")
+            if "DONE (FAIL" in r.stdout or ("DONE (UNKNOWN" in r.stdout and "Assert failed" in r.stdout): caught.append("proof")
+            elif "DONE (PASS" not in r.stdout: raise RuntimeError("proof tool broke, result means nothing:\n" + r.stdout[-800:])
+        r = sh("timeout 400 make", d / "test")
+        bad = re.findall(r"\*\* test\.test_(\w+)\s+FAIL", r.stdout)
+        if bad: caught.append("tests: " + ", ".join(bad[:3]) + (" ..." if len(bad) > 3 else ""))
+        elif "FAIL=0" not in r.stdout: caught.append("tests hang or crash")
+        return bug, caught
+if __name__ == "__main__":
+    n = 0
+    with ThreadPoolExecutor(2) as ex:
+        for (f, old, new), c in ex.map(trial, BUGS):
+            n += bool(c); print(("CAUGHT   " if c else "SURVIVED "), f"{f}: {old[:48]!r} -> {new[:30]!r}  {'; '.join(c)}", flush=True)
+    print(f"{n}/{len(BUGS)} bugs caught"); sys.exit(n != len(BUGS))

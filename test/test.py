@@ -1,0 +1,469 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Parrot tests. The outside devices are written independently of the chip's programs."""
+import os, random, sys
+from pathlib import Path
+import cocotb, cocotb.utils
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer, ValueChange, with_timeout
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import protocols as P
+from guesser import Capture, guess
+from parrot_asm import assemble
+
+CLK_NS, CLK_HZ = 16.666, 60_000_000
+SEED = int(os.environ.get("SEED", "1")); rnd = random.Random(SEED)
+ns = lambda t: Timer(max(1, round(t * 1000)), unit="ps")
+now = lambda: cocotb.utils.get_sim_time("ns")
+
+class Chip:
+    """Host driver: only uses the chip's pins, like a real microcontroller would."""
+    def __init__(s, dut): s.d = dut; s.ui = 2; s.half = 100
+    async def reset(s):
+        d = s.d; d.ena.value = 1; d.ui_in.value = 2; d.ext.value = 0; d.ext_oe.value = 0
+        s.e = s.oe = 0
+        s.clock = cocotb.start_soon(Clock(d.clk, 16666, unit="ps").start())
+        d.rst_n.value = 0; await ClockCycles(d.clk, 5); await ns(3)
+        d.rst_n.value = 1; await ClockCycles(d.clk, 5); await ns(7)
+        return s
+    def pin(s, b, v): s.ui = s.ui & ~(1 << b) | v << b; s.d.ui_in.value = s.ui
+    async def xfer(s, data):
+        s.pin(1, 0); await ns(s.half); r = []
+        for b in data:
+            v = 0
+            for i in range(7, -1, -1):
+                s.pin(2, b >> i & 1); await ns(s.half)
+                v = v << 1 | (int(s.d.uo_out.value) & 1)
+                s.pin(0, 1); await ns(s.half); s.pin(0, 0)
+            r.append(v)
+        await ns(s.half); s.pin(1, 1); await ns(s.half * 2); return r
+    async def wr(s, a, *v): await s.xfer([0x80 | a, *v])
+    async def rd(s, a, n=1): return (await s.xfer([a] + [0] * n))[1:]
+    async def load(s, e, prog, period, mask, jpin=0, trap=None, match=0):
+        """trap = (pin, level_pin or None, level): jump to label 'edge' when pin changes"""
+        await s.wr(4, e << 6); await s.wr(5, *[b for w in prog for b in (w >> 8, w & 255)])
+        b = 0x10 + 8 * e
+        await s.wr(b, period & 255, period >> 8, mask)
+        t, lp, lv = trap or (0, 0, 0)
+        await s.wr(b + 4, jpin | bool(trap) << 7 | (lp is None) << 6 | lv << 5, match, prog.labels.get("edge", 0), t | (lp or 0) << 3)
+    async def send(s, e, *v):
+        for x in v:
+            while (await s.rd(0x15 + 8 * e))[0] >> 4 & 7 >= 4: pass
+            await s.wr(0x13 + 8 * e, x)
+    async def recv(s, e, n=1):
+        r = []
+        while len(r) < n:
+            if (await s.rd(0x15 + 8 * e))[0] & 7: r += await s.rd(0x13 + 8 * e)
+        return r
+    # ---- outside world
+    def drive(s, p, v):      # v: 0, 1 or None (let go)
+        s.oe = s.oe & ~(1 << p) | (v is not None) << p; s.e = s.e & ~(1 << p) | (v or 0) << p
+        s.d.ext.value = s.e; s.d.ext_oe.value = s.oe
+    def bus(s, p): return int(s.d.uio_in.value) >> p & 1
+    async def edge(s, p, v=None):
+        old = s.bus(p)
+        while True:
+            await ValueChange(s.d.uio_in); await ns(.001); new = s.bus(p)
+            if new != old and v in (None, new): return
+            old = new
+    async def listen(s, traffic, quiet=0, filt=0):
+        """Record while the traffic happens, then hand the recording to the guesser."""
+        await s.wr(1, 0); await s.wr(0x20, 255, quiet, filt); await s.wr(1, 0x0C); await traffic()
+        n, level0 = await s.rd(0x23, 2); await s.wr(1, 0); await s.wr(0x25, 0)
+        b = await s.rd(0x26, 3 * 128); assert not any(b[:3 * (128 - n)]); b = b[3 * (128 - n):]     # oldest first, after empty slots
+        return Capture(level0, [(b[i], b[i + 1] << 8 | b[i + 2]) for i in range(0, 3 * n, 3)], CLK_HZ)
+
+async def boot(dut): return await Chip(dut).reset()
+
+# ---------------- independent device models
+async def uart_send(c, p, data, bit, stop=1):
+    for b in data:
+        for v in [0] + [b >> i & 1 for i in range(8)] + [stop]: c.drive(p, v); await ns(bit)
+        c.drive(p, 1); await ns(bit * .5)
+async def uart_get(c, p, n, bit):
+    r = []
+    for _ in range(n):
+        while c.bus(p): await c.edge(p, 0)
+        await ns(bit * 1.5); v = 0
+        for i in range(8): v |= c.bus(p) << i; await ns(bit)
+        assert c.bus(p) == 1, "bad stop bit"; r.append(v)
+    return r
+
+class SpiDevice:
+    """Answers each byte with (previous byte ^ 0xA5), starting with 0x3C."""
+    def __init__(s, c, mode, sck, mosi, miso, cs):
+        s.c, s.got, s.miso = c, [], miso; s.t = cocotb.start_soon(s.run(mode, sck, mosi, miso, cs))
+    async def run(s, mode, sck, mosi, miso, cs):
+        c = s.c; cpol, cpha = mode >> 1, mode & 1
+        while True:
+            while c.bus(cs): await c.edge(cs, 0)
+            assert c.bus(sck) == cpol, "clock idles at wrong level"
+            tx, rx, n = 0x3C, 0, 0
+            if not cpha: c.drive(miso, tx >> 7)
+            old = c.bus(sck)
+            while True:
+                await ValueChange(c.d.uio_in); await ns(.001)
+                if c.bus(cs): break
+                k = c.bus(sck)
+                if k == old: continue
+                old = k; lead = k != cpol
+                if lead == (not cpha):
+                    rx = rx << 1 | c.bus(mosi); n += 1
+                    if n % 8 == 0: s.got.append(rx & 255); tx = rx & 255 ^ 0xA5; 
+                else:
+                    c.drive(miso, tx >> (7 - n % 8) & 1)
+            assert n % 8 == 0, f"{n} clocks"; c.drive(miso, None)
+async def spi_talk(c, mode, sck, mosi, cs, data, h):
+    cpol, cpha = mode >> 1, mode & 1; c.drive(cs, 0); await ns(h)
+    for b in data:
+        for i in range(7, -1, -1):
+            if not cpha: c.drive(mosi, b >> i & 1)
+            await ns(h); c.drive(sck, 1 - cpol)
+            if cpha: await ns(h * .1); c.drive(mosi, b >> i & 1); await ns(h * .9)
+            else: await ns(h)
+            c.drive(sck, cpol)
+            if not cpha: await ns(h * .1)
+        await ns(h)
+    await ns(h); c.drive(cs, 1); await ns(4 * h)
+
+class Eeprom:
+    """I2C memory at 0x50 with optional clock stretching. Checks bus timing."""
+    def __init__(s, c, sda, scl, stretch=0, tlow=1300, thigh=600):
+        s.c, s.sda, s.scl, s.stretch, s.lim = c, sda, scl, stretch, (tlow, thigh)
+        s.mem = {i: i * 7 + 3 & 255 for i in range(256)}; s.ptr = 0; s.starts = s.stops = 0
+        s.t = cocotb.start_soon(s.run())
+    async def run(s):
+        c = s.c; k, d = c.bus(s.scl), c.bus(s.sda); st = "idle"; t = now(); n = sh = 0; first = rd = ack = False
+        while True:
+            await ValueChange(c.d.uio_in); await ns(.001)
+            k2, d2 = c.bus(s.scl), c.bus(s.sda)
+            if k and k2 and d != d2:
+                if d2 == 0: s.starts += 1; st, n, sh, first, rd = "rx", 0, 0, True, False; addr = True
+                else: s.stops += 1; st = "idle"
+            elif k != k2:
+                w = now() - t; t = now()
+                if st != "idle": assert w >= s.lim[0 if k2 else 1] - 1, f"SCL {'low' if k2 else 'high'} only {w} ns"
+                if k2:                                  # rising: sample
+                    if n < 8 and st == "rx": sh = sh << 1 | d2
+                    if n == 8 and st == "tx" and d2: st = "idle"; c.drive(s.sda, None)
+                    n += 1
+                elif st != "idle":                      # falling: change data
+                    if s.stretch and n == 8:
+                        c.drive(s.scl, 0); await ns(s.stretch); c.drive(s.scl, None)
+                    if n == 8:
+                        if st == "rx":
+                            sh &= 255; ok = True
+                            if addr: ok = sh >> 1 == 0x50; rd = sh & 1
+                            elif first: s.ptr = sh; first = False
+                            else: s.mem[s.ptr] = sh; s.ptr = s.ptr + 1 & 255
+                            c.drive(s.sda, 0 if ok else None)
+                            if not ok: st = "idle"
+                            addr = False
+                        else: c.drive(s.sda, None)
+                    elif n == 9 or (st == "tx" and n < 8):
+                        if n == 9:
+                            n = sh = 0
+                            if rd:
+                                st = "tx"; s.cur = s.mem[s.ptr]; s.ptr = s.ptr + 1 & 255
+                            else: c.drive(s.sda, None)
+                        if st == "tx": c.drive(s.sda, None if s.cur >> (7 - n) & 1 else 0)
+            k, d = c.bus(s.scl), c.bus(s.sda)
+async def i2c_talk(c, sda, scl, data, q):
+    od = lambda p, v: c.drive(p, None if v else 0)
+    od(sda, 0); await ns(q); od(scl, 0); await ns(q)
+    for b in data:
+        for v in [b >> i & 1 for i in range(7, -1, -1)] + [0]:
+            od(sda, v); await ns(q); od(scl, 1); await ns(2 * q); od(scl, 0); await ns(q)
+    od(sda, 0); await ns(q); od(scl, 1); await ns(q); od(sda, 1); await ns(4 * q)
+async def i2c_ctl(c, e, pairs, again=0):
+    async def tx():
+        await c.send(e, len(pairs) - 1)
+        for i, (d, a) in enumerate(pairs):
+            await c.send(e, d, a); r = await c.recv(e, 2); out.append((r[0], r[1] & 1))
+    out = []; await tx(); await c.send(e, again); return out
+async def eeprom_check(c, e, ee, bit_ns):
+    d = [rnd.randrange(256) for _ in range(3)]; a = rnd.randrange(200)
+    r = await i2c_ctl(c, e, [(0xA0, 255), (a, 255)] + [(x, 255) for x in d])
+    assert [x[1] for x in r] == [0] * 5, "missing ACK"
+    await ns(bit_ns * 3); assert [ee.mem[a + i] for i in range(3)] == d
+    await i2c_ctl(c, e, [(0xA0, 255), (a, 255)], again=1)          # repeated START
+    r = await i2c_ctl(c, e, [(0xA1, 255), (255, 0), (255, 0), (255, 255)])
+    assert [x[0] for x in r[1:]] == d, f"read back {r}, wanted {d}"
+    r = await i2c_ctl(c, e, [(0x42, 255)]); assert r[0][1] == 1, "absent device must NACK"
+    await ns(bit_ns * 3); assert (ee.starts, ee.stops) == (4, 3)
+
+# ---------------- tests
+@cocotb.test()
+async def test_host_link_and_reset(dut):
+    c = await boot(dut)
+    assert await c.rd(0) == [0xB2] and int(dut.uio_oe.value) == 0
+    assert await c.rd(1, 2) == [0, 0]
+
+@cocotb.test()
+async def test_uart_tx(dut):
+    c = await boot(dut)
+    for baud in (9600, 115200, 1_000_000):
+        await c.wr(1, 0); await c.load(0, P.uart_tx(3), round(CLK_HZ / baud), 1 << 3)
+        await c.wr(1, 1); data = [0x55, 0, 255, rnd.randrange(256), rnd.randrange(256)]
+        g = cocotb.start_soon(uart_get(c, 3, 5, 1e9 / baud)); await c.send(0, *data)
+        assert await g == data; assert (await c.rd(2))[0] == 0, "late or halted"
+
+@cocotb.test()
+async def test_uart_rx(dut):
+    c = await boot(dut); c.drive(5, 1)
+    for baud, err in ((115200, 1.02), (115200, .98), (1_000_000, 1)):
+        await c.wr(1, 0); await c.load(1, P.uart_rx(5), round(CLK_HZ / baud), 0, 5); await c.wr(1, 2)
+        data = [rnd.randrange(256) for _ in range(4)]; bit = 1e9 / baud * err
+        c.drive(5, 0); await ns(bit * .2); c.drive(5, 1); await ns(bit * 2)     # glitch: ignore
+        await uart_send(c, 5, data, bit); assert await c.recv(1, 4) == data
+        assert (await c.rd(2))[0] == 0
+        await uart_send(c, 5, [0], bit, stop=0); assert (await c.rd(2))[0] & 8, "framing error not flagged"
+
+@cocotb.test()
+async def test_spi_all_modes(dut):
+    c = await boot(dut)
+    for mode in range(4):
+        for half in (30, 6):
+            await c.wr(1, 0); await c.load(0, P.spi(mode, 0, 1, 2, 3), half, 0b1011); await c.wr(1, 1)
+            await ns(500); dev = SpiDevice(c, mode, 0, 1, 2, 3)
+            data = [rnd.randrange(256) for _ in range(4)]
+            await c.send(0, 3, *data); r = await c.recv(0, 4); await ns(half * 80)
+            assert dev.got == data, f"mode {mode}: device got {dev.got}, wanted {data}"
+            assert r == [0x3C] + [x ^ 0xA5 for x in data[:3]], f"mode {mode} half {half}: read {r}"
+            dev.t.cancel(); c.drive(2, None)
+
+@cocotb.test()
+async def test_i2c(dut):
+    c = await boot(dut)
+    for khz, stretch, lim in ((400, 0, (1300, 600)), (400, 9000, (1300, 600)), (100, 0, (4700, 4000))):
+        per = CLK_HZ // (khz * 1000 * 5)
+        await c.wr(1, 0); await c.load(1, P.i2c(6, 7), per, 0xC0); await c.wr(1, 2); await ns(500)
+        ee = Eeprom(c, 6, 7, stretch, *lim); await eeprom_check(c, 1, ee, 1e6 / khz); ee.t.cancel()
+
+@cocotb.test()
+async def test_new_protocol_ws2812(dut):
+    """LED strip data: the hardware knows nothing about it, only a program was added."""
+    c = await boot(dut); await c.load(0, P.ws2812(4), 24, 16); await c.wr(1, 1); await ns(200)
+    data = [rnd.randrange(256) for _ in range(3)]; bits = []
+    async def watch():
+        while True:
+            await c.edge(4, 1); t = now(); await c.edge(4, 0); bits.append(now() - t)
+    w = cocotb.start_soon(watch()); await c.send(0, *data); await ns(35000); w.cancel()
+    assert all(min(abs(b - 400), abs(b - 800)) <= 40 for b in bits), bits
+    assert [b > 600 for b in bits] == [bool(d >> i & 1) for d in data for i in range(7, -1, -1)]
+
+@cocotb.test()
+async def test_two_protocols_at_once_and_pin_guard(dut):
+    c = await boot(dut)
+    await c.load(0, P.uart_tx(0), 60, 1); await c.load(1, P.spi(0, 4, 5, 6, 7), 30, 0b10110000)
+    await c.wr(1, 3); await ns(500); dev = SpiDevice(c, 0, 4, 5, 6, 7)
+    a = [rnd.randrange(256) for _ in range(4)]; b = [rnd.randrange(256) for _ in range(4)]
+    g = cocotb.start_soon(uart_get(c, 0, 4, 1000)); await c.send(1, 3); await c.send(0, *a)
+    await c.send(1, *b); assert await g == a; await c.recv(1, 4); await ns(3000); assert dev.got == b
+    for e in (0, 1):                      # engines get no pins: they must not drive any
+        await c.wr(1, 0); await c.wr(0x12 + 8 * e, 0); await c.wr(1, 1 << e); await ns(500)
+        assert int(dut.uio_oe.value) == 0, f"engine {e} drove a pin it was not given"
+
+@cocotb.test()
+async def test_late_flag(dut):
+    c = await boot(dut)
+    await c.load(0, assemble("a: @ set 0 t\n nop\n nop\n nop\n nop\n jmp a"), 3, 1); await c.wr(1, 1)
+    await ns(1000); assert (await c.rd(2))[0] & 0x10, "impossible timing not reported"
+
+@cocotb.test()
+async def test_listen_then_talk_uart(dut):
+    for baud in (9600, 115200, 250_000 + rnd.randrange(200_000)):
+        c = await boot(dut); p = rnd.randrange(8); q = (p + 3) % 8; bit = 1e9 / baud; c.drive(p, 1); await ns(500)
+        g = guess(await c.listen(lambda: uart_send(c, p, b"Hello", bit)))[0]; assert bytes(g["data"]) == b"Hello"
+        dut._log.info(f"unknown wire -> {g}")
+        assert g["protocol"] == "uart" and g["pins"]["rx"] == p and abs(g["period"] * CLK_NS / bit - 1) < .02
+        await c.load(0, P.uart_rx(p), g["period"], 0, p); await c.load(1, P.uart_tx(q), g["period"], 1 << q)
+        await c.wr(1, 3); await ns(bit); await uart_send(c, p, b"Hi!", bit)
+        heard = await c.recv(0, 3); assert bytes(heard) == b"Hi!"
+        t = cocotb.start_soon(uart_get(c, q, 3, bit)); await c.send(1, *heard); assert bytes(await t) == b"Hi!"
+        c.clock.cancel()
+
+@cocotb.test()
+async def test_listen_then_talk_spi(dut):
+    for mode in range(4):
+        c = await boot(dut); k, o, i, s = rnd.sample(range(8), 4); half = rnd.randrange(300, 1500)
+        c.drive(k, mode >> 1); c.drive(o, 0); c.drive(s, 1); await ns(500)
+        dev = SpiDevice(c, mode, k, o, i, s)
+        g = guess(await c.listen(lambda: spi_talk(c, mode, k, o, s, [0x9F, 0x12, 0xE5], half)))[0]; w = g["pins"]
+        dut._log.info(f"unknown wires -> {g}")
+        assert g["protocol"] == "spi" and (g["mode"], w["sck"], w["cs"]) == (mode, k, s) and sorted(w["data"]) == sorted((o, i))
+        assert g["data"][o] == [0x9F, 0x12, 0xE5]
+        for p in (k, o, s): c.drive(p, None)
+        dev.got.clear(); dev.t.cancel()
+        # which data wire is which cannot be known by listening alone: the user picks
+        await c.load(0, P.spi(g["mode"], k, o, i, s), g["half_period"], 1 << k | 1 << o | 1 << s)
+        await c.wr(1, 1); await ns(500); dev = SpiDevice(c, mode, k, o, i, s)
+        await c.send(0, 1, 0xAB, 0xCD); r = await c.recv(0, 2); await ns(half * 6)
+        assert dev.got == [0xAB, 0xCD] and r == [0x3C, 0xAB ^ 0xA5]; dev.t.cancel(); c.clock.cancel()
+
+@cocotb.test()
+async def test_listen_then_talk_i2c(dut):
+    for khz in (100, 400):
+        c = await boot(dut); d, k = rnd.sample(range(8), 2); await ns(500)
+        g = guess(await c.listen(lambda: i2c_talk(c, d, k, [0xA0, 0x10, 0x5A], 250_000 / khz)))[0]; w = g["pins"]
+        dut._log.info(f"unknown wires -> {g}")
+        assert g["protocol"] == "i2c" and (w["sda"], w["scl"]) == (d, k) and g["data"] == [0xA0, 0x10, 0x5A]
+        await c.load(0, P.i2c(w["sda"], w["scl"]), CLK_HZ // (khz * 5000), 1 << d | 1 << k); await c.wr(1, 1)
+        await ns(500); ee = Eeprom(c, d, k, 0, *((4700, 4000) if khz == 100 else (1300, 600)))
+        await eeprom_check(c, 0, ee, 1e6 / khz); ee.t.cancel(); c.clock.cancel()
+
+async def i2c_master(c, sda, scl, addr, wr=(), nrd=0, q=700):
+    """Independent I2C controller that waits for clock stretching."""
+    od = lambda p, v: c.drive(p, None if v else 0)
+    async def clk(v):
+        od(sda, v); await ns(q); od(scl, 1); await ns(1)
+        while not c.bus(scl): await ns(50)
+        await ns(q); r = c.bus(sda); await ns(q); assert c.bus(sda) == r, "SDA moved while SCL high"
+        od(scl, 0); await ns(q); return r
+    async def byte(b, ack=1):
+        v = 0
+        for i in range(7, -1, -1): v = v << 1 | await clk(b >> i & 1)
+        return v, await clk(ack)
+    od(sda, 0); await ns(q); od(scl, 0); await ns(q)
+    acks = [(await byte(addr << 1 | bool(nrd)))[1]]; got = []
+    if not acks[0]:
+        for b in wr: acks.append((await byte(b))[1])
+        for i in range(nrd): got.append((await byte(255, i == nrd - 1))[0])
+    od(sda, 0); await ns(q); od(scl, 1); await ns(q); od(sda, 1); await ns(4 * q); return acks, got
+
+@cocotb.test()
+async def test_pretend_to_be_i2c_device(dut):
+    c = await boot(dut); d, k = 2, 5
+    await c.load(0, P.i2c_target(d, k), 100, 1 << d | 1 << k, jpin=d, trap=(d, k, 1), match=0x3A << 1)
+    await c.wr(1, 1); await ns(500)
+    data = [rnd.randrange(256) for _ in range(3)]
+    acks, _ = await i2c_master(c, d, k, 0x3A, data); assert acks == [0] * 4, acks
+    assert await c.recv(0, 3) == data
+    acks, _ = await i2c_master(c, d, k, 0x3B, data); assert acks == [1], "answered someone else's address"
+    t = cocotb.start_soon(i2c_master(c, d, k, 0x3A, nrd=3)); await ns(40000); await c.send(0, *data)   # slow host: clock is held
+    assert (await t)[1] == data; assert (await c.rd(0x15))[0] == 0, "stray bytes"
+
+@cocotb.test()
+async def test_pretend_to_be_spi_device(dut):
+    c = await boot(dut); k, o, i, s = 0, 1, 2, 3
+    for mode in range(4):
+        await c.wr(1, 0); c.drive(k, mode >> 1); c.drive(o, 0); c.drive(s, 1)
+        await c.load(1, P.spi_target(mode, k, o, i), 100, 1 << i, jpin=s, trap=(s, None, 0)); await c.wr(1, 2)
+        for _ in range(2):
+            rep = [rnd.randrange(256) for _ in range(2)]; data = [rnd.randrange(256) for _ in range(2)]; await c.send(1, *rep); bits = []
+            async def watch():
+                old = c.bus(k); lead = 1 - (mode >> 1)
+                while True:
+                    await c.edge(k); v = c.bus(k)
+                    if (v == lead) == (mode & 1 == 0): bits.append(int(dut.uio_out.value) >> i & 1); assert int(dut.uio_oe.value) >> i & 1
+            w = cocotb.start_soon(watch()); await spi_talk(c, mode, k, o, s, data, 250); w.cancel()
+            assert await c.recv(1, 2) == data, f"mode {mode}"
+            assert bits == [b >> n & 1 for b in rep for n in range(7, -1, -1)], f"mode {mode}: {bits}"
+            assert int(dut.uio_oe.value) == 0, "must let go of the wire when not selected"
+
+@cocotb.test()
+async def test_ps2_keyboard(dut):
+    c = await boot(dut); k, d = 6, 1; c.drive(k, 1); c.drive(d, 1); await ns(500)
+    data = [rnd.randrange(256) for _ in range(2)]; h = 40000
+    async def keys():
+        for b in data:
+            for v in [0] + [b >> i & 1 for i in range(8)] + [1 - bin(b).count("1") % 2, 1]:
+                c.drive(d, v); await ns(h / 2); c.drive(k, 0); await ns(h); c.drive(k, 1); await ns(h / 2)
+            await ns(4 * h)
+    g = guess(await c.listen(keys))[0]; dut._log.info(f"unknown wires -> {g}"); assert g["protocol"] == "ps2" and g["data"] == data
+    await c.load(0, P.ps2_rx(g["pins"]["clk"], g["pins"]["data"]), 100, 0); await c.wr(1, 1); await keys()
+    r = await c.recv(0, 4); assert r[::2] == data and [x >> 7 for x in r[1::2]] == [1 - bin(b).count("1") % 2 for b in data]
+
+@cocotb.test()
+async def test_jtag_reads_chip_id(dut):
+    """A model of a real chip's JTAG port: reset it, walk to Shift-DR, read its 32-bit ID."""
+    c = await boot(dut); tck, tms, tdi, tdo = 0, 1, 2, 3; ID = rnd.getrandbits(32) | 1
+    nxt = {"TLR": ("RTI", "TLR"), "RTI": ("RTI", "SDS"), "SDS": ("CDR", "SIS"), "CDR": ("SDR", "E1D"), "SDR": ("SDR", "E1D"),
+           "E1D": ("PDR", "UDR"), "PDR": ("PDR", "E2D"), "E2D": ("SDR", "UDR"), "UDR": ("RTI", "SDS"), "SIS": ("TLR", "TLR")}
+    st = {"s": "RTI", "sr": 0, "path": []}
+    async def tap():
+        while True:
+            await c.edge(tck); s = st["s"]
+            if c.bus(tck):
+                if s == "CDR": st["sr"] = ID
+                if s == "SDR": st["sr"] = st["sr"] >> 1 | c.bus(tdi) << 31
+                st["s"] = nxt[s][c.bus(tms)]; st["path"].append(st["s"])
+            elif st["s"] == "SDR": c.drive(tdo, st["sr"] & 1)
+    c.drive(tdo, 0); await c.load(0, P.jtag(tck, tms, tdi, tdo), 15, 7); await c.wr(1, 1); t = cocotb.start_soon(tap()); r = []
+    # TMS 11111 0 1 0 (reset, idle, select), then one more 0 is needed to capture: send 1111 1010 then 0 via data
+    for cmd, b in ((0, 0b01011111), (1, 0)): await c.send(0, cmd, b); r += await c.recv(0)
+    assert "TLR" in st["path"] and st["s"] == "SDR", st
+    out = []
+    for n in range(5): await c.send(0, 2 if n == 4 else 1, 0xFF); out += await c.recv(0)
+    v = sum(b << 8 * i for i, b in enumerate(r[1:] + out)); assert (v >> 1) & 0xFFFFFFFF == ID, f"{v>>1:x} vs {ID:x}"
+    assert st["s"] == "E1D"; t.cancel()
+
+@cocotb.test()
+async def test_noise_filter_and_recording(dut):
+    c = await boot(dut); c.drive(0, 1); await ns(500); T = 8680
+    async def noisy():
+        async def spikes():
+            for _ in range(25):
+                await ns(rnd.randrange(3000, 9000)); v = c.e & 1; c.drive(0, 1 - v); await ns(rnd.randrange(20, 90))
+                if c.e & 1 == 1 - v: c.drive(0, v)
+        t = cocotb.start_soon(spikes()); await uart_send(c, 0, b"noise", T); t.cancel()
+    cap = await c.listen(noisy, filt=3)
+    assert min(w for w, _ in cap.pulses(0)) * CLK_NS > .8 * T, "a spike got through the filter"   # before the guesser cleans up
+    g = guess(cap)[0]; dut._log.info(f"noisy wire -> {g}")
+    assert g["protocol"] == "uart" and bytes(g["data"]) == b"noise"
+
+@cocotb.test()
+async def test_recording_limits_and_unknown(dut):
+    """Fill the recording completely with meaningless edges: exact times, exact stop, honest answer."""
+    c = await boot(dut); await c.wr(0x20, 0x0F); c.drive(1, 0); c.drive(6, 0); await ns(500); truth = []
+    async def junk():
+        for _ in range(140): c.drive(1, 1 - (c.e >> 1 & 1)); truth.append(now()); await ns(rnd.randrange(100, 3000))
+    cap = await c.listen(junk); assert cap.full and len(cap.edges[1]) == 128
+    for (a, _), (b, _), x, y in zip(cap.edges[1], cap.edges[1][1:], truth, truth[1:]): assert abs((b - a) * CLK_NS - (y - x)) < 18
+    e = await c.rd(0x42, 2); assert e[0] | e[1] << 8 == 140, "edge counter keeps going after the recording is full"
+    assert guess(cap)[0]["protocol"] == "unknown"
+
+@cocotb.test()
+async def test_every_jump_condition(dut):
+    """Each condition, once true and once false: pin 7 goes high only if the jump is taken."""
+    c = await boot(dut)
+    async def taken(setup, cond, pin=0, match=0, fifo=(), wait=2000):
+        await c.wr(1, 0); c.drive(3, pin)
+        await c.load(0, assemble(f"set 7 0\n{setup}\n jmp {cond} yes\n halt\nyes: set 7 1\n halt"), 100, 0x80, 3, match=match)
+        await ns(200); await c.wr(1, 1)
+        for b in fifo: await c.wr(0x13, b)
+        await ns(wait); assert (await c.rd(2))[0] & 1, f"{cond}: did not finish"; return c.bus(7)
+    for cond, yes, no in (("x--", ("ldi x 1",), ("ldi x 0",)), ("y--", ("ldi y 1",), ("ldi y 0",)), ("pin", ("", 1), ("", 0)), ("!pin", ("", 0), ("", 1)),
+                          ("flag", ("flag",), ("",)), ("rxf", ("push\npush\npush\npush",), ("push\npush\npush",))):
+        assert await taken(yes[0], cond, *yes[1:]) == 1, f"{cond} should jump"; assert await taken(no[0], cond, *no[1:]) == 0, f"{cond} should not jump"
+    assert await taken("", "txe") == 1; assert await taken("ldi y 99\nz: @ jmp y-- z\npull", "txe", fifo=(1, 2), wait=200000) == 0
+    for v, want in ((0x74, 1), (0x75, 1), (0x76, 0), (0xF4, 0)): assert await taken("pull\nmov rx tx", "match", match=0x74, fifo=(v,)) == want
+    for v in (0, 1): assert await taken("pull\nmov rx tx", "rx0", fifo=(v,)) == v
+
+@cocotb.test()
+async def test_full_buffers_lose_nothing(dut):
+    c = await boot(dut); data = [rnd.randrange(256) for _ in range(7)]
+    await c.load(1, assemble("a: pull\n mov rx tx\n push\n jmp a"), 100, 0); await c.wr(1, 2)
+    for b in data: await c.wr(0x1B, b); await ns(300)      # 4 fill the output, 3 wait their turn
+    assert await c.rd(0x1D) == [0x24], "one byte is inside the engine, two are queued"
+    for _ in range(3): await c.wr(0x1B, 0xEE)               # room for only two more
+    assert await c.recv(1, 9) == data + [0xEE, 0xEE]; assert await c.rd(0x1D) == [0]
+
+@cocotb.test()
+async def test_watch_mask_and_quiet_start(dut):
+    c = await boot(dut); c.drive(2, 1); c.drive(4, 0); await ns(500); await c.wr(0x20, 1 << 2, 4); await c.wr(1, 0x0C)   # quiet = 1024 clocks = 17 us
+    for _ in range(12): c.drive(2, 1 - c.bus(2)); await ns(5000)      # already busy: must not start in the middle
+    assert await c.rd(0x23) == [0]; await ns(20000)
+    for _ in range(6): c.drive(2, 1 - c.bus(2)); await ns(1000); c.drive(4, 1 - c.bus(4)); await ns(1000)
+    assert await c.rd(0x23) == [6], "must record only the watched wire"; assert (await c.rd(0x48))[0] == 6, "but still count the other"
+
+@cocotb.test()
+async def test_filter_settings(dut):
+    """Each setting must block pulses just shorter than its limit and pass pulses just longer."""
+    c = await boot(dut); c.drive(5, 0); await ns(500)
+    for sel, n in enumerate((1, 2, 4, 8)):
+        async def pulse(clocks):
+            for _ in range(6): c.drive(5, 1); await ns(clocks * CLK_NS); c.drive(5, 0); await ns(700)
+        async def short(): await pulse(n - 1.2)
+        async def long(): await pulse(n + 1.2)
+        if n > 1: assert not (await c.listen(short, filt=sel)).edges[5], f"setting {sel} let a short pulse through"
+        assert len((await c.listen(long, filt=sel)).edges[5]) == 12, f"setting {sel} lost a real pulse"

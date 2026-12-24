@@ -1,0 +1,7 @@
+sim_build/
+__pycache__/
+results.xml
+*.fst
+*.vcd
+gate_level_netlist.v
+formal/engine_*/

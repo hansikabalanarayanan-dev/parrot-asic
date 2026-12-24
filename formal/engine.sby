@@ -1,0 +1,15 @@
+[tasks]
+prove
+cover
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 30
+[engines]
+smtbmc z3
+[script]
+read -formal engine.v
+prep -top parrot_engine
+[files]
+../src/engine.v

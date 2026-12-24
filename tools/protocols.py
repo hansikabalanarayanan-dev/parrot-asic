@@ -1,0 +1,274 @@
+"""Protocol programs. None of these protocols exists in the chip's hardware."""
+from parrot_asm import assemble
+
+def uart_tx(tx):                      # tick = 1 bit
+    return assemble("""
+        set tx 1
+   top: pull
+        set tx 0            ; start bit
+        sync
+        ldi y 7
+   bit: @ out tx
+        jmp y-- bit
+        @ set tx 1          ; stop bit
+        @ nop
+        jmp top""", tx=tx)
+
+def uart_rx(rx):                      # tick = 1 bit, jpin = rx
+    return assemble("""
+   top: wait rx 1
+        wait rx 0 half      ; start edge: next tick is mid-bit
+        @ jmp pin top       ; false start (glitch)
+        ldi y 7
+   bit: @ in rx
+        jmp y-- bit
+        @ jmp pin ok        ; stop bit must be high
+        flag                ; framing error
+        jmp top
+    ok: push
+        jmp top""", rx=rx)
+
+def spi(mode, sck, mosi, miso, cs):   # tick = half a clock. FIFO: count-1, then bytes
+    cpol, cpha = mode >> 1, mode & 1
+    lead, idle = 1 - cpol, cpol
+    p = dict(sck=sck, mosi=mosi, miso=miso, cs=cs)
+    if cpha == 0:
+        body = f"""
+  byte: pull
+        sync
+        ldi y 7
+        out mosi msb
+        jmp go
+   bit: @ set sck {idle}
+        out mosi msb
+    go: @ set sck {lead}
+        in miso msb
+        jmp y-- bit
+        @ set sck {idle}
+        push"""
+    else:
+        body = f"""
+  byte: pull
+        sync
+        ldi y 7
+   bit: @ set sck {lead}
+        out mosi msb
+        @ set sck {idle}
+        in miso msb
+        jmp y-- bit
+        push"""
+    return assemble(f"""
+        set cs 1
+        set sck {idle}
+   top: pull
+        mov x tx
+        set cs 0{body}
+        jmp x-- byte
+        sync
+        @ set cs 1
+        @ nop
+        jmp top""", **p)
+
+def i2c(sda, scl):
+    """Controller. tick = 1/5 bit. FIFO: count-1, then (data, ack) pairs, then 0 = STOP or
+    1 = repeated START. Reads send FF as data; ack 00 = we acknowledge, FF = let the other
+    side. Every byte returns (data, ack)."""
+    return assemble("""
+        set sda z
+        set scl z
+   top: pull
+        mov x tx
+        sync
+        set sda 0           ; START
+        @ nop
+        @ set scl 0
+  byte: pull
+        ldi y 7
+        sync
+   bit: @ out sda msb od
+        @ nop
+        @ set scl z
+        wait scl 1 sync     ; clock stretching
+        @ in sda msb
+        @ set scl 0
+        jmp y-- bit
+        push
+        pull
+        sync
+        @ out sda msb od    ; ninth bit
+        @ nop
+        @ set scl z
+        wait scl 1 sync
+        @ in sda msb
+        @ set scl 0
+        push
+        jmp x-- byte
+        pull                ; stop or go again?
+        mov x tx
+        sync
+        jmp x-- again
+        @ set sda 0         ; STOP
+        @ nop
+        @ set scl z
+        wait scl 1 sync
+        @ nop
+        @ set sda z
+        @ nop
+        @ nop
+        jmp top
+ again: @ set sda z         ; repeated START
+        @ nop
+        @ set scl z
+        wait scl 1 sync
+        @ nop
+        jmp top""", sda=sda, scl=scl)
+
+def i2c_target(sda, scl):
+    """Pretend to be an I2C device. match = address*2, jpin = sda, trap = any SDA change
+    while SCL is high (START or STOP) -> label 'edge'. Host gets every written byte and
+    supplies every byte that is read; the clock is held low while the host is busy."""
+    return assemble("""
+  idle: jmp idle
+  edge: set sda z
+        set scl z
+        jmp pin idle        ; rising SDA was a STOP
+        wait scl 0
+        ldi y 7
+     a: wait scl 1
+        in sda msb
+        wait scl 0
+        jmp y-- a
+        jmp match mine
+        jmp idle            ; not our address: stay silent
+  mine: set sda 0           ; acknowledge
+        wait scl 1
+        wait scl 0
+        jmp rx0 read
+        set sda z
+ write: ldi y 7
+     w: wait scl 1
+        in sda msb
+        wait scl 0
+        jmp y-- w
+        set sda 0           ; acknowledge
+        set scl 0           ; hold the clock until the host has room
+        push
+        set scl z
+        wait scl 1
+        wait scl 0
+        set sda z
+        jmp write
+  read: set scl 0           ; hold the clock until the host supplies a byte
+        pull
+        ldi y 7
+     r: out sda msb od
+        nop
+        nop
+        nop
+        nop                 ; data settles before the clock is released
+        nop
+        nop
+        set scl z
+        wait scl 1
+        wait scl 0
+        jmp y-- r
+        set sda z
+        wait scl 1
+        in sda msb          ; did the controller acknowledge?
+        wait scl 0
+        jmp rx0 idle
+        jmp read""", sda=sda, scl=scl)
+
+def spi_target(mode, sck, mosi, miso):
+    """Pretend to be an SPI device. jpin = CS, trap = any CS change -> label 'edge'.
+    Queue the reply bytes before the controller starts."""
+    cpol, cpha = mode >> 1, mode & 1
+    lead, idle = 1 - cpol, cpol
+    if cpha == 0:
+        body = f"""
+   bit: out miso msb
+        wait sck {lead}
+        in mosi msb
+        wait sck {idle}"""
+    else:
+        body = f"""
+   bit: wait sck {lead}
+        out miso msb
+        wait sck {idle}
+        in mosi msb"""
+    return assemble(f"""
+  idle: jmp idle
+  edge: set miso z
+        jmp pin idle
+  byte: ldi y 7
+        pull{body}
+        jmp y-- bit
+        push
+        jmp byte""", sck=sck, mosi=mosi, miso=miso)
+
+def ps2_rx(clk, data):
+    """PS/2 keyboard or mouse. The device supplies the clock. Returns (byte, parity)."""
+    return assemble("""
+   top: wait clk 1
+        wait clk 0          ; start bit
+        ldi y 7
+   bit: wait clk 1
+        wait clk 0
+        in data
+        jmp y-- bit
+        push
+        wait clk 1
+        wait clk 0
+        in data             ; parity ends up in bit 7
+        push
+        wait clk 1
+        wait clk 0          ; stop bit
+        jmp top""", clk=clk, data=data)
+
+def jtag(tck, tms, tdi, tdo):
+    """tick = half a clock. FIFO: (command, byte) pairs, 8 clocks each, bit 0 first.
+    0 = byte drives TMS, 1 = byte drives TDI, 2 = same but TMS rises on the last bit.
+    Every pair returns the 8 TDO bits."""
+    return assemble("""
+        set tck 0
+        set tms 1
+        set tdi 1
+   top: pull
+        mov x tx
+        pull
+        ldi y 7
+        sync
+        jmp x-- data
+   tb:  @ out tms
+        @ set tck 1
+        in tdo
+        @ set tck 0
+        jmp y-- tb
+   end: push
+        jmp top
+  data: ldi y 6
+   db:  @ out tdi
+        @ set tck 1
+        in tdo
+        @ set tck 0
+        jmp y-- db
+        @ out tdi
+        jmp x-- last
+   fin: @ set tck 1
+        in tdo
+        @ set tck 0
+        jmp end
+  last: set tms 1
+        jmp fin""", tck=tck, tms=tms, tdi=tdi, tdo=tdo)
+
+def ws2812(d):                        # LED strips. tick = 0.4 us
+    return assemble("""
+        set d 0
+   top: pull
+        sync                ; forget ticks that passed while idle
+        ldi y 7
+   bit: @ set d 1
+        @ out d msb
+        @ set d 0
+        jmp y-- bit
+        jmp top""", d=d)
