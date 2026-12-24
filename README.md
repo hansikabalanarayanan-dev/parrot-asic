@@ -55,5 +55,3 @@ The first bug-planting round found gaps in the tests (jump conditions, full buff
 - SPI above about 3 MHz is hard to identify when the wires are noisy.
 - USB and Ethernet are not supported.
 
-## AI use
-The first version of the design, tools and tests was written with Claude (Anthropic). Keep this section up to date.
