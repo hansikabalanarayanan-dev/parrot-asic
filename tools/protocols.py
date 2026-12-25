@@ -272,3 +272,97 @@ def ws2812(d):                        # LED strips. tick = 0.4 us
         @ set d 0
         jmp y-- bit
         jmp top""", d=d)
+
+def swd(clk, dio):
+    """ARM Serial Wire Debug. tick = half a clock. Host sends (bits-1, 0, byte) to write up to
+    8 bits, or (bits-1, 1) to let go of the wire and read up to 8 bits. Bit 0 goes first.
+    A read of n bits returns them in the top n bits of one byte."""
+    return assemble("""
+        set clk 1
+        set dio 1
+   top: pull
+        mov y tx
+        pull
+        mov x tx
+        jmp x-- read
+        pull
+        sync
+    wr: @ set clk 0
+        out dio
+        @ set clk 1         ; the target samples here
+        jmp y-- wr
+        @ nop
+        jmp top
+  read: set dio z
+        sync
+    rd: @ set clk 0
+        @ in dio            ; the target changed the wire after the last rising edge
+        set clk 1
+        jmp y-- rd
+        push
+        @ nop
+        jmp top""", clk=clk, dio=dio)
+
+def onewire(d):
+    """1-Wire controller. tick = 6 us, needs a pull-up. Host sends 0 for a reset (returns the
+    wire level in the presence window, bit 7 low = a device is there), or (1, byte) to
+    exchange a byte. Send FF to read."""
+    return assemble("""
+        set d z
+   top: pull
+        mov x tx
+        sync
+        jmp x-- byte
+        set d 0
+        ldi y 79
+     a: @ jmp y-- a         ; 480 us low
+        set d z
+        ldi y 11
+     b: @ jmp y-- b
+        in d                ; 72 us later: is anyone there?
+        push
+        ldi y 69
+     c: @ jmp y-- c
+        jmp top
+  byte: pull
+        ldi x 7
+        sync
+   bit: @ set d 0           ; every slot starts low
+        @ out d od          ; 6 us: let go to send a 1 or to read
+        @ in d              ; 12 us: sample
+        ldi y 7
+     e: @ jmp y-- e
+        set d z
+        @ nop
+        jmp x-- bit
+        push
+        jmp top""", d=d)
+
+def can_tx(tx):
+    """CAN sender. tick = 1 bit. Bytes are raw wire bits, bit 7 first, made by
+    can_frame.encode(). Keep the queue filled until the frame ends; the wire then stays high."""
+    return assemble("""
+        set tx 1
+   top: pull
+        sync
+  byte: ldi y 7
+   bit: @ out tx msb
+        jmp y-- bit
+        jmp txe end
+        pull
+        jmp byte
+   end: @ set tx 1
+        jmp top""", tx=tx)
+
+def can_rx(rx):
+    """CAN listener. tick = 1 bit, trap = any change of rx -> label 'edge'. Every edge restarts
+    the bit timer, so clock differences never build up. Returns raw wire bits, bit 7 first."""
+    return assemble("""
+        ldi y 7
+  idle: jmp idle            ; nothing happens until the first start bit
+  edge: sync half           ; next tick lands in the middle of the bit
+   bit: @ in rx msb
+        jmp y-- bit
+        push
+        ldi y 7
+        jmp bit""", rx=rx)

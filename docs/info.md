@@ -24,6 +24,8 @@ Parrot has two small programmable engines and a passive listener. A host loads p
 | 25 / 26 | Write to rewind to the first byte of an entry / recording data |
 | 40-4F / 50-5F | Edge count / shortest pulse per pin, 16 bits, low byte first |
 
+**CAN:** run `can_tx` on one engine and `can_rx` on the other, through a CAN transceiver. `tools/can_frame.py` builds and checks the frames.
+
 **Reading a recording:** stop listening, write 25, then read 384 bytes from 26. That is 128 entries of level, time high, time low, oldest first. Unused entries come first and read as 0. Reading uses the recording up.
 
 The instruction set is documented at the top of `tools/parrot_asm.py`.

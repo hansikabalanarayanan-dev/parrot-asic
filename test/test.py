@@ -467,3 +467,150 @@ async def test_filter_settings(dut):
         async def long(): await pulse(n + 1.2)
         if n > 1: assert not (await c.listen(short, filt=sel)).edges[5], f"setting {sel} let a short pulse through"
         assert len((await c.listen(long, filt=sel)).edges[5]) == 12, f"setting {sel} lost a real pulse"
+
+# ---------------- protocols added after the layout was finished: programs only, same chip
+@cocotb.test()
+async def test_swd_reads_debug_port_id(dut):
+    """A model of an ARM chip's debug port. It stays silent unless reset and request are exactly right."""
+    c = await boot(dut); clk, dio = 5, 2; ID = rnd.getrandbits(32); log = []
+    async def target():
+        ones, awake, zeros, req = 0, False, 0, None
+        while True:
+            await c.edge(clk, 1); b = c.bus(dio)
+            ones = ones + 1 if b else 0
+            if ones >= 50: awake, zeros, req = True, 0, None; continue
+            if not awake: continue
+            if req is None:
+                if b == 0: zeros += 1
+                elif zeros >= 2: req = [1]
+                continue
+            req.append(b)
+            if len(req) < 8: continue
+            log.append(req)
+            good = sum(req[1:5]) % 2 == req[5] and req[6:] == [0, 1] and req[1:5] == [0, 1, 0, 0]   # DP, read, address 0
+            if good:
+                for v in [1, 0, 0] + [ID >> i & 1 for i in range(32)] + [bin(ID).count("1") & 1]:
+                    await c.edge(clk, 1); await ns(15); c.drive(dio, v)
+                    assert not int(dut.uio_oe.value) >> dio & 1, "both sides are driving the data wire"
+                await c.edge(clk, 1); await ns(15); c.drive(dio, None)
+            else: awake = False                      # protocol error: no answer until the next line reset
+            req, zeros, ones = None, 0, 0
+    shape = {"half": 0}
+    async def clock_shape():                         # data must be steady for most of a half clock before it is read
+        while True:
+            await c.edge(clk, 0); a = now(); await c.edge(clk, 1)
+            assert now() - a > .8 * shape["half"] * CLK_NS, f"clock low for only {now() - a} ns"
+    t = cocotb.start_soon(target()); u = cocotb.start_soon(clock_shape())
+    async def ask(request):
+        for b in [0xFF] * 7 + [0]: await c.send(0, 7, 0, b)
+        await c.send(0, 7, 0, request)
+        out = []
+        for n in (4, 8, 8, 8, 8, 2): await c.send(0, n - 1, 1); out.append((await c.recv(0))[0] >> (8 - n))
+        return out[0] >> 1, sum(b << 8 * i for i, b in enumerate(out[1:5])), out[5] & 1       # ack, data, parity
+    for half in (30, 8):                              # 1 MHz and 3.75 MHz
+        shape["half"] = half; await c.wr(1, 0); await c.load(0, P.swd(clk, dio), half, 1 << clk | 1 << dio); await c.wr(1, 1); await ns(300)
+        assert await ask(0xA5) == (1, ID, bin(ID).count("1") & 1), f"half {half}"
+        assert (await ask(0x85))[0] == 7, "wrong parity must be ignored"
+        assert (await c.rd(2))[0] == 0, "late or halted"
+    assert len(log) == 4; t.cancel(); u.cancel()
+
+def crc8(data):
+    r = 0
+    for b in data:
+        for i in range(8): m = (r ^ b >> i) & 1; r = r >> 1 ^ (0x8C if m else 0)
+    return r
+
+@cocotb.test()
+async def test_onewire_sensor(dut):
+    """A model of a 1-Wire chip that checks every pulse width and answers READ ROM with its serial number."""
+    c = await boot(dut); d = 7; sn = [0x28] + [rnd.randrange(256) for _ in range(6)]; sn.append(crc8(sn)); st = {"cmd": [], "plug": True}
+    async def sensor():
+        rx, tx = [], None
+        while True:
+            await c.edge(d, 0); t = now()
+            if tx: c.drive(d, 0 if tx.pop(0) == 0 else None); await ns(30000); c.drive(d, None)     # hold the answer for 30 us
+            if not c.bus(d): await c.edge(d, 1)
+            low = now() - t
+            if low >= 480_000 - 100:
+                rx, tx = [], None
+                if st["plug"]: await ns(30000); c.drive(d, 0); await ns(100000); c.drive(d, None)
+            elif tx is None and st["plug"]:
+                assert 1000 <= low <= 15000 or 60000 <= low <= 120000, f"illegal pulse of {low} ns"
+                rx.append(int(low <= 15000))
+                if len(rx) == 8:
+                    st["cmd"].append(sum(b << i for i, b in enumerate(rx))); rx = []
+                    if st["cmd"][-1] == 0x33: tx = [b >> i & 1 for b in sn for i in range(8)]
+    async def never_push(sig):                       # the wire is shared: the chip may pull low or let go, never drive high
+        while True:
+            await ValueChange(sig); await ns(1); assert not int(dut.uio_oe.value) & int(dut.uio_out.value) & 1 << d, "chip drives a shared wire high"
+    t = cocotb.start_soon(sensor()); u = [cocotb.start_soon(never_push(x)) for x in (dut.uio_oe, dut.uio_out)]; await c.load(1, P.onewire(d), 360, 1 << d); await c.wr(1, 2)
+    await c.send(1, 0); assert (await c.recv(1))[0] >> 7 == 0, "device not seen"
+    await c.send(1, 1, 0x33); assert await c.recv(1) == [0x33]
+    got = []
+    for _ in range(8): await c.send(1, 1, 0xFF); got += await c.recv(1)
+    assert got == sn and crc8(got) == 0, got
+    assert st["cmd"] == [0x33] and (await c.rd(2))[0] == 0
+    st["plug"] = False; await c.send(1, 0); assert (await c.recv(1))[0] >> 7 == 1, "nobody is there"; t.cancel(); [x.cancel() for x in u]
+
+@cocotb.test()
+async def test_can_bus(dut):
+    """Two CAN nodes on one bus, clocks 0.4% apart. The other node is written independently of can_frame.py."""
+    import can_frame
+    c = await boot(dut); c.half = 70; tx, rx = 2, 6; node = {"v": 1}; got = []
+    async def transceiver():                          # bus is low if anyone pulls low
+        while True: c.drive(rx, c.bus(tx) & node["v"]); await ValueChange(dut.uio_in)
+    def crc(bits):                                    # long division, on purpose not the chip-side code
+        b = bits + [0] * 15
+        for i in range(len(bits)):
+            if b[i]:
+                for j, p in enumerate((1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1)): b[i + j] ^= p
+        return b[-15:]
+    def level(v): node["v"] = v; c.drive(rx, c.bus(tx) & v)
+    async def other_sends(ident, data, bit, spoil=None):
+        f = [int(x) for x in f"0{ident:011b}000{len(data):04b}" + "".join(f"{b:08b}" for b in data)]; f += crc(f)
+        s = "".join(map(str, f)); out, i = "", 0
+        while i < len(s):
+            out += s[i]; i += 1
+            if len(out) >= 5 and out[-5:] in ("00000", "11111"): out += "10"[int(out[-1])]
+        if spoil is not None: out = out[:spoil] + "10"[int(out[spoil])] + out[spoil + 1:]
+        for v in out + "1" * 13: level(int(v)); await ns(bit)
+        return len(out)
+    async def other_listens(bit):
+        while c.bus(rx): await c.edge(rx, 0)
+        await ns(bit / 2); raw, run, last = [0], 1, 0
+        while len(raw) < 34 + 8 * (int("".join(map(str, raw[15:19])), 2) if len(raw) >= 19 else 0) or run == 5:
+            for _ in range(20):                       # follow edges, as real nodes do
+                await ns(bit / 20)
+                if c.bus(rx) != last and _ < 10: await ns(bit / 2); break
+            v = c.bus(rx)
+            if run == 5: assert v != last, "missing stuff bit"; last, run = v, 1; continue
+            run = run + 1 if v == last else 1; last = v; raw.append(v)
+        assert crc(raw[:-15]) == raw[-15:], "bad CRC on the wire"
+        await ns(bit); assert c.bus(rx) == 1; await ns(bit / 2); level(0); await ns(bit); level(1)       # acknowledge
+        got.append((int("".join(map(str, raw[1:12])), 2), [int("".join(map(str, raw[k:k + 8])), 2) for k in range(19, len(raw) - 15, 8)]))
+    c.drive(rx, 1); wire = cocotb.start_soon(transceiver())
+    async def hear(bit):
+        raw = []
+        async def drain():
+            while True: raw.extend(await c.recv(1))
+        await c.wr(1, 0); await c.wr(1, 3); await ns(4 * bit); return raw, cocotb.start_soon(drain())
+    for khz in (125, 500):
+        bit = 1e6 / khz; per = round(CLK_HZ / (khz * 1000))
+        await c.wr(1, 0); await c.load(0, P.can_tx(tx), per, 1 << tx); await c.load(1, P.can_rx(rx), per, 0, trap=(rx, None, 0))
+        for data in ([], [0] * 8, [0xFF] * 8, [rnd.randrange(256) for _ in range(5)]):
+            ident = rnd.randrange(0x7F0)
+            raw, d = await hear(bit); await other_sends(ident, data, bit * rnd.choice((.996, 1.004))); await ns(12 * bit); d.cancel(); await ns(3000)
+            assert can_frame.decode(raw) == dict(id=ident, data=data, acked=False), f"{khz} kHz: {raw}"
+        raw, d = await hear(bit); await other_sends(0x123, [1, 2, 3], bit, spoil=30); await ns(12 * bit); d.cancel(); await ns(3000)
+        assert can_frame.decode(raw) is None, "damaged frame accepted"
+        # now the chip sends, the other node checks and acknowledges, and engine 1 watches it happen
+        await c.wr(1, 0); await c.wr(1, 3); await ns(4 * bit); w = cocotb.start_soon(other_listens(bit * 1.004)); data = [0, 0xFF, rnd.randrange(256)]; raw = []
+        for b in can_frame.encode(0x2A5, data):
+            await c.send(0, b)
+            if (await c.rd(0x1D))[0] & 7: raw += await c.recv(1)
+        for _ in range(60):
+            if (await c.rd(0x1D))[0] & 7: raw += await c.recv(1)
+            await ns(bit / 3)
+        await w; assert got.pop() == (0x2A5, data); assert can_frame.decode(raw) == dict(id=0x2A5, data=data, acked=True), raw
+        assert (await c.rd(2))[0] & 0x10 == 0, "sender missed a bit slot"
+    wire.cancel()
