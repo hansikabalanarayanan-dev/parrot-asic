@@ -39,7 +39,8 @@ bit: @ out tx        ; at each tick, send one bit
 | Check | How to run | Result |
 |---|---|---|
 | Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 21 of 21 pass |
-| Same tests on synthesized gates | needs the PDK cell models | 18 run, 18 pass; the 3 slowest not run |
+| Same tests on the final chip gates | GitHub `gds` action, `gl_test` job | 21 of 21 pass |
+| Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `cd formal && sby -f engine.sby` | pass |
 | Planted bugs | `python3 tools/mutate.py` | 22 of 22 caught |
 | Guesser accuracy, with decoys | `cd tools && python3 evaluate.py 1000` | see below |
@@ -49,9 +50,10 @@ Guesser, 1,000 new recordings per signal type, 4% jitter, noise spikes, filter o
 The first bug-planting round found gaps in the tests (jump conditions, full buffers, one pin guard, the noise filter). New tests now cover them.
 
 ## Known limits
-- The official Tiny Tapeout layout and precheck have not been run yet. A trial with an older OpenROAD passed placement, global routing and estimated timing at 60 MHz, but its detailed routing was stopped before it finished, with violations left.
 - Tested in simulation only, never on hardware.
 - Listening cannot tell which SPI data wire is MOSI and which is MISO.
 - SPI above about 3 MHz is hard to identify when the wires are noisy.
 - USB and Ethernet are not supported.
 
+## AI use
+The first version of the design, tools, tests and documentation was written with Claude (Anthropic), which also ran the simulations. Keep this section up to date as the project changes.
