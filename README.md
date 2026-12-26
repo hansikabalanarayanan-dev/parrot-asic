@@ -18,6 +18,20 @@ Connect Parrot to unknown wires. It records them without driving anything, and s
 
 There is no UART, SPI or I2C block for the protocol pins. (The host link is a fixed SPI port.)
 
+## Against the competition brief
+| Asked for | In Parrot |
+|---|---|
+| UART, SPI and I2C | All three, at common UART speeds, SPI modes 0-3, and I2C at 100 and 400 kHz |
+| New protocols after fabrication | SWD, 1-Wire and CAN were added as programs after the layout was finished |
+| Other suggested protocols | JTAG, SWD, PS/2 and CAN |
+| Stretch goals: low-speed USB, 10 Mbit Ethernet | Not supported |
+| Something new | It identifies an unknown bus, then speaks it |
+| Both roles, or two protocols at once | Controller and device for SPI and I2C; two engines run different protocols together |
+| 8x4 tiles on CMOS5L, official flow and precheck | Pass. 34,619 cells fill 57% of the placement area |
+| Architecture and instruction set | This file and `docs/info.md` |
+| Assembler and example programs | `tools/parrot_asm.py`, `tools/protocols.py` |
+| Verification and AI use | Sections below |
+
 ## Example: a complete UART transmitter
 ```
      set tx 1        ; line idles high
@@ -53,7 +67,7 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | Check | How to run | Result |
 |---|---|---|
 | Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 27 of 27 pass |
-| The first 24 tests on the final chip gates | GitHub `gds` action, `gl_test` job, December 25, 2026 | 24 of 24 pass |
+| The same tests on the final chip gates | GitHub `gds` action, `gl_test` job, December 26, 2026 | 27 of 27 pass |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `cd formal && sby -f engine.sby` | pass |
 | Planted bugs | `python3 tools/mutate.py` | 22 of 22 caught |

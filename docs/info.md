@@ -28,7 +28,30 @@ Parrot has two small programmable engines and a passive listener. A host loads p
 
 **Reading a recording:** stop listening, write 25, then read 384 bytes from 26. That is 128 entries of level, time high, time low, oldest first. Unused entries come first and read as 0. Reading uses the recording up.
 
-The instruction set is documented at the top of `tools/parrot_asm.py`.
+## Instruction set
+
+Every instruction is 16 bits: `oooo t aaaaaaaaaaa`. Bits 15:12 choose the operation. Bit 11 (`t`, written `@`) makes it wait for the next tick. Each engine holds 64 instructions and runs one per clock unless it is waiting.
+
+| Code | Written as | Low bits | What it does |
+|---|---|---|---|
+| 0 | `nop` | | Nothing |
+| 1 | `set PIN 0/1/z/t` | 5:4 = low, high, release, toggle; 2:0 pin | Change a pin |
+| 2 | `out PIN [msb] [od]` | 4 msb first; 3 open drain; 2:0 pin | Shift one bit out |
+| 3 | `in PIN [msb]` | 4 msb first; 2:0 pin | Shift one bit in |
+| 4 | `wait PIN 0/1 [sync/half]` | 5 half tick; 4 restart timer; 3 level; 2:0 pin | Wait for a level |
+| 5 | `jmp [condition] LABEL` | 10:7 condition; 5:0 address | Jump, always or on a condition |
+| 6 | `ldi x/y N` | 8 = y; 7:0 value | Load a constant |
+| 7 | `pull` | | Take a byte from the host, or wait for one |
+| 8 | `push` | | Give the received byte to the host, or wait for room |
+| 9 | `sync [half]` | 0 half tick | Restart the tick timer |
+| A | `halt` / `flag` | 0 = flag | Stop, or signal the host |
+| B | `mov` | 1:0 = `x tx`, `y tx`, `tx rx`, `rx tx` | Copy between registers |
+
+Jump conditions: `x--` and `y--` (not zero, then count down), `txe` (nothing to send), `rxf` (receive buffer full), `pin` and `!pin` (the chosen jump pin), `flag`, `match` (received byte equals the chosen address), `rx0` (last bit received).
+
+**Assembler:** `tools/parrot_asm.py`. `assemble("top: pull\n jmp top")` returns the 16-bit words to load. The programs for every supported protocol are in `tools/protocols.py`.
+
+**Loading a program:** any SPI host works, such as the demo board's microcontroller. Write the start address to 04, then the words to 05, high byte first. Set the period and pin mask, then set the engine's run bit in 01. Programs are lost when the chip is deselected or loses power, so load them again.
 
 ## How to test
 
@@ -36,4 +59,10 @@ Hold reset low, release it, then read address 00 and expect B2. Load a program f
 
 ## External hardware
 
-I2C needs pull-up resistors on SDA and SCL.
+| Protocol | Needed |
+|---|---|
+| I2C | Pull-up resistors on SDA and SCL |
+| 1-Wire | Pull-up resistor on the data wire |
+| CAN | A 3.3 V CAN transceiver |
+| 5 V signals, such as many PS/2 keyboards | Level shifter. The pins are 3.3 V |
+| UART, SPI, JTAG, SWD at 3.3 V | Nothing |
