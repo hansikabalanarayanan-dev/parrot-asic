@@ -5,3 +5,5 @@ results.xml
 *.vcd
 gate_level_netlist.v
 formal/engine_*/
+fpga/synth.json
+fpga/routed.json
