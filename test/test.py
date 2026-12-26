@@ -614,3 +614,79 @@ async def test_can_bus(dut):
         await w; assert got.pop() == (0x2A5, data); assert can_frame.decode(raw) == dict(id=0x2A5, data=data, acked=True), raw
         assert (await c.rd(2))[0] & 0x10 == 0, "sender missed a bit slot"
     wire.cancel()
+
+@cocotb.test()
+async def test_listen_then_talk_can(dut):
+    """Traffic on an unknown wire: name it, read it, then join the bus at the speed found."""
+    import can_frame
+    def frame(ident, data):
+        f = [int(x) for x in f"0{ident:011b}000{len(data):04b}" + "".join(f"{b:08b}" for b in data)]; b = f + [0] * 15
+        for i in range(len(f)):
+            if b[i]: b[i:i + 16] = [x ^ int(y) for x, y in zip(b[i:i + 16], "1100010110011001")]
+        out = ""
+        for x in f + b[-15:]:
+            out += str(x)
+            if out[-5:] in ("00000", "11111"): out += "10"[x]
+        return out + "101" + "1" * 10                       # delimiter, somebody acknowledges, end of frame
+    for khz in (125, 250, 500):
+        c = await boot(dut); c.half = 70; p = rnd.randrange(8); bit = 1e6 / khz * rnd.choice((.996, 1.004)); c.drive(p, 1); await ns(500)
+        async def sends(ident, data):
+            for v in frame(ident, data): c.drive(p, int(v)); await ns(bit)
+        a, b = [(rnd.randrange(0x7F0), [rnd.randrange(256) for _ in range(rnd.randrange(1, 9))]) for _ in range(2)]
+        g = guess(await c.listen(lambda: sends(*a)))[0]; dut._log.info(f"unknown wire -> {g}")
+        assert g["protocol"] == "can" and g["pins"] == {"bus": p} and g["data"] == [dict(id=a[0], data=a[1], acked=True)]
+        assert abs(g["period"] * CLK_NS / bit - 1) < .005
+        await c.load(1, P.can_rx(p), g["period"], 0, trap=(p, None, 0)); await c.wr(1, 2); await ns(4 * bit); raw = []
+        async def drain():
+            while True: raw.extend(await c.recv(1))
+        d = cocotb.start_soon(drain()); await sends(*b); await ns(12 * bit); d.cancel(); await ns(3000)
+        assert can_frame.decode(raw) == dict(id=b[0], data=b[1], acked=True), raw; c.clock.cancel()
+
+@cocotb.test()
+async def test_listen_then_talk_onewire(dut):
+    c = await boot(dut); p = rnd.randrange(8); await ns(500); data = [0xCC, 0x44, rnd.randrange(256)]
+    async def low(us, then): c.drive(p, 0); await ns(us * 1000); c.drive(p, None); await ns(then * 1000)
+    async def traffic():                                    # somebody else's controller and device
+        await low(500, 30); await low(110, 370)
+        for b in data:
+            for i in range(8): await low(*((6, 64) if b >> i & 1 else (60, 10)))
+    g = guess(await c.listen(traffic))[0]; dut._log.info(f"unknown wire -> {g}")
+    assert g["protocol"] == "onewire" and g["pins"] == {"data": p} and g["data"] == [dict(command="skip serial", bytes=data)]
+    lows = []
+    async def device():
+        while True:
+            await c.edge(p, 0); t = now(); await c.edge(p, 1); w = now() - t; lows.append(w)
+            if w > 400_000: await ns(30000); c.drive(p, 0); await ns(100000); c.drive(p, None); await ns(100)
+    t = cocotb.start_soon(device()); await c.load(0, P.onewire(g["pins"]["data"]), 360, 1 << p); await c.wr(1, 1)
+    await c.send(0, 0); assert (await c.recv(0))[0] >> 7 == 0, "device not seen"
+    await c.send(0, 1, 0xCC); assert await c.recv(0) == [0xCC]
+    assert [int(w < 15000) for w in lows[1:] if w < 200_000][-8:] == [0xCC >> i & 1 for i in range(8)]; t.cancel()
+
+@cocotb.test()
+async def test_listen_then_talk_swd(dut):
+    """Watch somebody else's debug probe, work out the wires and speed, then send the same request."""
+    c = await boot(dut); clk, dio = rnd.sample(range(8), 2); h = rnd.randrange(200, 900); ID = rnd.getrandbits(32); d = 0.2 * h
+    c.drive(clk, 0); c.drive(dio, 0); await ns(500); par = bin(ID).count("1") & 1; answer = [1, 0, 0] + [ID >> i & 1 for i in range(32)] + [par]
+    async def probe():
+        async def tick(host=None, chip=None):
+            c.drive(clk, 0); await ns(d)
+            if host is not None: c.drive(dio, host)
+            await ns(h - d); c.drive(clk, 1); await ns(d)
+            if chip is not None: c.drive(dio, chip)
+            await ns(h - d)
+        for b in (0, 0, 1, 0, 1, 0, 0, 1, 0, 1): await tick(host=b)
+        for b in answer: await tick(chip=b)
+        await tick(chip=0); await tick(); c.drive(clk, 0); await ns(h)
+    g = guess(await c.listen(probe))[0]; dut._log.info(f"unknown wires -> {g}")
+    assert g["protocol"] == "swd" and g["pins"] == dict(clk=clk, dio=dio)
+    assert g["data"] == [dict(port="DP", read=True, address=0, ack="ok", data=ID)] and abs(g["half_period"] * CLK_NS / h - 1) < .06
+    c.drive(clk, None); c.drive(dio, None); got = []
+    async def target():                                      # answers only the request it was asked before
+        for _ in range(8): await c.edge(clk, 1); got.append(c.bus(dio))
+        for b in answer: await c.edge(clk, 1); await ns(15); c.drive(dio, b)
+        await c.edge(clk, 1); await ns(15); c.drive(dio, None)
+    await c.load(0, P.swd(g["pins"]["clk"], g["pins"]["dio"]), g["half_period"], 1 << clk | 1 << dio); await c.wr(1, 1); await ns(4 * h)
+    t = cocotb.start_soon(target()); await c.send(0, 7, 0, 0xA5); out = []
+    for n in (4, 8, 8, 8, 8, 2): await c.send(0, n - 1, 1); out.append((await c.recv(0))[0] >> (8 - n))
+    assert got == [0xA5 >> i & 1 for i in range(8)], got
+    assert (out[0] >> 1, sum(b << 8 * i for i, b in enumerate(out[1:5])), out[5] & 1) == (1, ID, par); t.cancel()

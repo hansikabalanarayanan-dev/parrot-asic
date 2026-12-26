@@ -98,7 +98,74 @@ def pwm(r, j):
     p, = pins(r, 1); w = Wave(r, {p: 0}); T = 1 / r.uniform(2e3, 1e6); u = r.uniform(.1, .9)
     for _ in range(r.randrange(12, 60)): w.set(p, 1, j * T * .1); w.t += T * u; w.set(p, 0, j * T * .1); w.t += T * (1 - u)
     return w, dict(signal=p)
+def can(r, j):
+    """Same waveform as the damaged-CAN decoy below, but with a true checksum (long division) and sometimes an acknowledge."""
+    p, = pins(r, 1); w = Wave(r, {p: 1}); T = 1 / r.choice([100e3, 125e3, 250e3, 500e3, 1e6]) * r.uniform(.995, 1.005)
+    for _ in range(r.randrange(1, 4)):
+        n = r.randrange(9); raw = [int(x) for x in f"0{r.randrange(0x7F0):011b}000{n:04b}" + "".join(f"{b:08b}" for b in rb(r, n))]
+        rem = raw + [0] * 15
+        for i in range(len(raw)):
+            if rem[i]: rem[i:i + 16] = [a ^ int(b) for a, b in zip(rem[i:i + 16], "1100010110011001")]
+        run, last = 0, None
+        for v in raw + rem[-15:]:
+            w.set(p, v, j * T); w.t += T; run = run + 1 if v == last else 1; last = v
+            if run == 5: v = 1 - v; w.set(p, v, j * T); w.t += T; run, last = 1, v
+        w.set(p, 1, j * T); w.t += T
+        if r.random() < .8: w.set(p, 0, j * T)
+        w.t += T; w.set(p, 1, j * T); w.t += T * r.uniform(11, 40)
+    return w, dict(bus=p)
+def onewire(r, j):
+    """Pulse widths drawn from the ranges the bus allows; the device answers with its own, separate timing."""
+    p, = pins(r, 1); w = Wave(r, {p: 1}); u = 1e-6; one, zero, hold, slot = r.uniform(1.5, 14), r.uniform(60, 110), r.uniform(18, 58), r.uniform(5, 30)
+    def pulse(low, high): w.set(p, 0); w.t += low * u * (1 + r.gauss(0, j)); w.set(p, 1); w.t += high * u * (1 + r.gauss(0, j))
+    for _ in range(r.randrange(1, 3)):
+        pulse(r.uniform(485, 700), r.uniform(16, 59)); pulse(r.uniform(65, 235), r.uniform(250, 500))
+        cmd = r.choice([0x33, 0x55, 0xCC, 0xCC, 0xF0]); n = r.randrange(1, 9)
+        for k, b in enumerate([cmd] + rb(r, n)):
+            for i in range(8):
+                low = one if b >> i & 1 else (hold if cmd == 0x33 and k else zero)
+                pulse(low, max(62 - low, 0) + slot)
+        w.t += r.uniform(100, 900) * u
+    return w, dict(data=p)
+def swd(r, j):
+    """Debug probe and ARM chip: requests, acknowledges and data, each side driving after its own clock edge."""
+    k, d = pins(r, 2); h = 1 / r.uniform(100e3, 5e6) / 2; w = Wave(r, {k: r.randrange(2), d: r.randrange(2)}); jj = min(j * h, 1.5e-8); a, b = [h * r.uniform(.03, .35) for _ in range(2)]
+    def clock(v=None, chip=None):                            # one cycle: low half (host moves data), then high half (chip moves data)
+        w.set(k, 0, jj); w.t += a
+        if v is not None: w.set(d, v, jj)
+        w.t += h - a; w.set(k, 1, jj); w.t += b
+        if chip is not None: w.set(d, chip, jj)
+        w.t += h - b
+    for _ in range(r.randrange(2)):
+        for _ in range(4): clock(0)
+    for _ in range(r.randrange(1, 4)):
+        ap, rd, a2, a3 = [r.randrange(2) for _ in range(4)]; ack = r.choice([(1, 0, 0)] * 9 + [(0, 1, 0)]); x = r.getrandbits(32); bits = [x >> i & 1 for i in range(32)] + [bin(x).count("1") & 1]
+        for v in (1, ap, rd, a2, a3, ap ^ rd ^ a2 ^ a3, 0, 1): clock(v)
+        sent = [*ack] + (bits if rd and ack[0] else [])      # the chip answers one turnaround cycle later
+        for v in sent: clock(chip=v)
+        clock(chip=1); clock()
+        if not rd and ack[0]:
+            for v in bits: clock(v)
+        for _ in range(r.randrange(2, 12)): clock(0)
+        w.t += h * r.uniform(0, 30)
+    return w, dict(clk=k, dio=d)
 # --- decoys: never taught
+def d_encoder(r, j):
+    """Turning knob (quadrature): two wires in step, like a clock and data."""
+    a, b = pins(r, 2); w = Wave(r, {a: 0, b: 0}); q = r.uniform(2e-6, 3e-4)
+    s = [(0, 0), (1, 0), (1, 1), (0, 1)]; i = 0; way = 1
+    for _ in range(r.randrange(40, 150)):
+        if r.random() < .05: way = -way
+        i += way; w.t += q * max(.2, r.gauss(1, .15 + j)); w.set(a, s[i % 4][0]); w.set(b, s[i % 4][1])
+    return w, {}
+def d_infrared(r, j):
+    """TV remote (NEC): also one wire, idle high, short and long pulses after a long start pulse."""
+    p, = pins(r, 1); w = Wave(r, {p: 1}); u = 562e-6 * r.uniform(.9, 1.1)
+    w.set(p, 0); w.t += 16 * u; w.set(p, 1); w.t += 8 * u
+    for b in rb(r, 4):
+        for i in range(8): w.set(p, 0, j * u); w.t += u; w.set(p, 1, j * u); w.t += u * (3 if b >> i & 1 else 1)
+    w.set(p, 0); w.t += u; w.set(p, 1)
+    return w, {}
 def d_noise(r, j):
     ps = pins(r, r.randrange(1, 4)); w = Wave(r, {p: r.randrange(2) for p in ps}); m = 1 / r.uniform(1e4, 1e6)
     for _ in range(r.randrange(30, 150)): w.t += r.expovariate(1 / m) + 2e-7; p = r.choice(ps); w.set(p, 1 - w.lv[p])
@@ -117,8 +184,8 @@ def d_can(r, j):
             if run == 5: v = 1 - v; w.set(p, v, j * T); w.t += T; run, last = 1, v
         w.set(p, 1); w.t += T; w.set(p, 0); w.t += T; w.set(p, 1); w.t += 12 * T
     return w, {}
-KINDS = dict(uart=uart, i2c=i2c, spi=spi, spi_no_cs=lambda r, j: spi(r, j, False), ws2812=ws, ps2=ps2, pwm=pwm,
-             **{"decoy: random edges": d_noise, "decoy: Manchester": d_manchester, "decoy: CAN": d_can})
+KINDS = dict(uart=uart, i2c=i2c, spi=spi, spi_no_cs=lambda r, j: spi(r, j, False), ws2812=ws, ps2=ps2, pwm=pwm, can=can, onewire=onewire, swd=swd,
+             **{"decoy: random edges": d_noise, "decoy: Manchester": d_manchester, "decoy: damaged CAN": d_can, "decoy: TV remote": d_infrared, "decoy: turning knob": d_encoder})
 
 def wilson(k, n, z=1.96):
     p = k / n; d = 1 + z * z / n; m = p + z * z / 2 / n; s = z * sqrt(p * (1 - p) / n + z * z / 4 / n / n); return (m - s) / d, (m + s) / d

@@ -14,6 +14,7 @@ Connect Parrot to unknown wires. It records them without driving anything, and s
 | Programs | `tools/protocols.py` | UART, SPI (controller and device), I2C (controller and device), PS/2, JTAG, WS2812 LEDs. Added after the layout was finished: SWD, 1-Wire, CAN (send and listen). |
 | CAN frames | `tools/can_frame.py` | Host side of CAN: bit stuffing, checksum, frame checks. |
 | Guesser | `tools/guesser.py` | Scores every protocol idea by the evidence for it, or answers "unknown". |
+| FPGA prototype | `fpga/`, `host/` | The same chip files on a Tang Nano 20K, driven by a Raspberry Pi Pico. Not yet tried on real hardware. |
 
 There is no UART, SPI or I2C block for the protocol pins. (The host link is a fixed SPI port.)
 
@@ -51,28 +52,29 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 ## Verification
 | Check | How to run | Result |
 |---|---|---|
-| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 24 of 24 pass |
-| The first 21 tests on the final chip gates | GitHub `gds` action, `gl_test` job | 21 of 21 pass |
+| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 27 of 27 pass |
+| The first 24 tests on the final chip gates | GitHub `gds` action, `gl_test` job, December 25, 2026 | 24 of 24 pass |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `cd formal && sby -f engine.sby` | pass |
 | Planted bugs | `python3 tools/mutate.py` | 22 of 22 caught |
 | Planted bugs in the SWD, 1-Wire and CAN code | done by hand | 8 of 8 caught |
 | Guesser accuracy, with decoys | `cd tools && python3 evaluate.py 1000` | see below |
 
-Guesser, 1,000 new recordings per signal type, 4% jitter, noise spikes, filter on: UART 99.8%, I2C 99.6%, SPI 91.0%, SPI without select 93.5%, PS/2 and WS2812 100%, PWM 95.8%. Signals it was never taught were called "unknown" 98.5-99.8% of the time. The simulator that made these signals was written with the guesser, so real devices may score lower.
+Guesser, 1,000 new recordings per signal type (`evaluate.py 1000 4077`, a seed not used while tuning), 4% jitter, noise spikes, filter on: UART 99.8%, I2C 99.6%, SPI 98.3%, SPI without select, PS/2, WS2812 and CAN 100%, 1-Wire 99.9%, PWM 96.9%, SWD 87.2%. SPI rose from 88.6% and SPI without select from 93.9% on the same recordings after the guesser began measuring how steadily data follows the clock. Signals it was never taught (random edges, Manchester, CAN frames with a wrong checksum, a TV remote, a turning knob) were called "unknown" 98.4-100% of the time. With no noise or jitter every type scores at least 99.9%, except 1-Wire at 94.4%: perfectly even pulses can also fit a UART. The simulator that made these signals was written with the guesser, so real devices may score lower.
 
 The first bug-planting round found gaps in the tests (jump conditions, full buffers, one pin guard, the noise filter). New tests now cover them.
 
 ## Known limits
 - Tested in simulation only, never on hardware.
 - Listening cannot tell which SPI data wire is MOSI and which is MISO.
-- SPI above about 3 MHz is hard to identify when the wires are noisy.
+- Noisy SPI is less reliable at high speed: 97% right above 3 MHz, 99% below (3,000 simulated recordings).
 - USB and Ethernet are not supported.
 - CAN needs an outside transceiver chip. Parrot does not acknowledge other nodes' frames or back off when two nodes start together, and at 500 kbit/s the host link must run near its top speed to keep the queue filled.
-- The guesser does not recognise SWD, 1-Wire or CAN.
+- One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
+- The guesser does not recognise extended (29-bit) or remote CAN frames, or 1-Wire at overdrive speed.
 
 ## AI use
-The first version of the design, tools, tests and documentation was written with Claude (Anthropic), which also ran the simulations. Keep this section up to date as the project changes.
+The first version of the design, tools, tests and documentation was written with Claude (Anthropic), which also ran the simulations. The SWD, 1-Wire and CAN programs, the guesser's CAN, 1-Wire and SWD support, its improved SPI scoring, and their tests were written with Claude too. Keep this section up to date as the project changes.
 
 ## To the Jane Street hardware team
 Hi! If you made it this far down the README, could you slide me some swag? Please speed I need this

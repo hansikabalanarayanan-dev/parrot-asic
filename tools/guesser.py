@@ -9,6 +9,7 @@ answer is "unknown": a wrong answer is worse than none.
 from itertools import permutations
 from math import log2
 from statistics import median
+import can_frame
 
 BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]
 MIN_BITS, PENALTY, GAP = 10, 6, 0xFFFF
@@ -24,7 +25,7 @@ class Capture:
                 if (v ^ lv) >> p & 1: s.edges[p].append((t, v >> p & 1))
             lv = v
         s.end, s.final = t, lv
-        s.active = [p for p in range(8) if len(s.edges[p]) >= 2]
+        s.active = [p for p in range(8) if len(s.edges[p]) >= 2]; s.raw = {p: list(e) for p, e in s.edges.items()}
     def start(s, p): return s.level0 >> p & 1
     def pulses(s, p):
         e = s.edges[p]; return [(b[0] - a[0], a[1]) for a, b in zip(e, e[1:])]
@@ -67,13 +68,14 @@ def try_uart(c, p):
             if not fit or T < 4: continue
             grid = [abs(x / T - round(x / T)) < .3 and .5 < x / T < 10.4 for x in act]
             if sum(grid) < .9 * len(grid): continue
+            breaks = sum(x > 10.4 * T for x in act)         # no byte can hold the wire this long
             for bits, par in ((8, None), (8, "even"), (8, "odd")):
                 r = _uart_frames(c, p, T, idle, par)
                 if not r: continue
                 data, bad, short = r; n = len(data)
                 if n < 2 or bad > .1 * n or len({m for _, m in fit}) < 2: continue   # all pulses equal = square wave
                 # stop bit right: 1 bit each; parity right: 1 bit each; pulse on the grid: 0.7 each
-                ev = n + (n if par else 0) + .7 * max(0, sum(grid) - 1) - PENALTY * bad - 2 * (k > 1) - 4 * (idle == 0)
+                ev = n + (n if par else 0) + .7 * max(0, sum(grid) - 1) - PENALTY * (bad + breaks) - 2 * (k > 1) - 4 * (idle == 0)
                 yield _result("uart", ev, dict(rx=p), period=round(T), baud=_snap(c.hz / T), parity=par or "none",
                               inverted=not idle, data=data)
 
@@ -124,13 +126,26 @@ def try_pwm(c, p):
     yield _result("pwm", 2.5 * near, dict(signal=p), freq_hz=round(c.hz / m), duty=round(sum(hi) / len(hi) / m, 2))
 
 def _phase(c, clk, d):
-    """Clock level while each data change happens (a change within 2 clocks of an edge counts as after it)."""
-    slack = 2 if min((w for w, _ in c.pulses(clk)), default=99) > 8 else 0
+    """Clock level while each data change happens (a change just before an edge, by 1 or 2 chip clocks, counts as after it)."""
+    slack = min(2, int(median([w for w, _ in c.pulses(clk)] or [99]) // 4))
     return [(t, v, c.level(clk, t + slack)) for t, v in c.edges[d]]
+
+def _steady(c, clk, times):
+    """Bits of evidence per data change. Data moves soon after a clock edge, at nearly the same delay every time:
+    the narrower that window compared with a clock cycle, the less likely it is to be luck."""
+    if not times: return 1
+    ce, off, i = c.edges[clk], [], 0
+    for t in sorted(times):
+        while i + 1 < len(ce) and ce[i + 1][0] <= t + 2: i += 1
+        off.append(t - ce[i][0])
+    off.sort(); cut = len(off) // 10; width = off[-1 - cut] - off[cut] + 2
+    return min(2.5, max(1, log2(2 * median(w for w, _ in c.pulses(clk)) / width)))
 
 def try_i2c(c, scl, sda):
     if not (c.start(scl) and c.start(sda)): return
     ev, bad, n, starts, by, bits, on = 0., 0, 0, 0, [], [], False
+    if len(c.edges[scl]) < 2: return
+    worth = _steady(c, scl, [t for t, _, hi in _phase(c, scl, sda) if not hi])
     items = sorted([(t + .5, "k", v) for t, v in c.edges[scl]] + [(t, "s" if hi else "d", v) for t, v, hi in _phase(c, scl, sda)])
     def close():
         nonlocal ev, bad
@@ -142,7 +157,7 @@ def try_i2c(c, scl, sda):
         if kind == "k" and v and on:
             bits.append(c.level(sda, t))
             if len(bits) % 9 == 0: ev += 1 - bits[-1]     # acknowledged
-        elif kind == "d": ev += 1 if on else 0            # data moved while the clock was low
+        elif kind == "d": ev += worth if on else 0        # data moved while the clock was low
         elif kind == "s":
             if on: close()
             elif v: bad += 1
@@ -177,14 +192,17 @@ def try_spi(c, sck, data, cs=None):
         k = sum(a <= t <= b for t, _ in ce); nclk += k // 2
         if whole:
             if k and k % 16 == 0: ev += 4 + (2 if cs is not None else 0)   # whole bytes inside the select window
-            elif k: bad += 1
+            elif k: bad += .5 if k % 16 in (2, 14) else 1       # noise can hide or add a single clock
     if nclk < 8: return
+    if cs is not None and c.end:                            # select only moves while the clock rests: worth more if rests are rare
+        rest = c.end - sum(min(b, max(t for t, _ in ce)) - a for a, b, _ in wins if any(a <= t <= b for t, _ in ce))
+        ev += len(c.edges[cs]) * min(3, log2(c.end / max(rest, c.end / 8)))
     ph = {d: [x for x in _phase(c, sck, d) if ce[0][0] - 1 <= x[0] <= ce[-1][0] and any(a <= x[0] <= b for a, b, _ in wins)] for d in data}
     allp = [hi for d in data for _, _, hi in ph[d]]
     if not allp or any(not ph[d] for d in data): return
     hi = sum(allp) * 2 > len(allp); right = sum(x == hi for x in allp); wrong = len(allp) - right
     if wrong > .08 * len(allp): return
-    ev += right - 1 - 2 * wrong
+    ev += right * _steady(c, sck, [t for d in data for t, _, x in ph[d] if x == hi]) - 3 - 2 * wrong
     sample_rise = not hi; cpha = int(sample_rise == bool(idle)); mode = idle << 1 | cpha
     dec = {}
     for d in data:
@@ -204,14 +222,122 @@ def try_ps2(c, clk, d):
         if f[0] == 0 and f[10] == 1 and sum(f[1:10]) % 2 == 1: ev += 3; out.append(sum(x << k for k, x in enumerate(f[1:9])))
         else: bad += 1
     if len(b) % 11 and not c.full: bad += 1
-    ph = [hi for *_, hi in _phase(c, clk, d)]; ev += sum(ph) - 2 * (len(ph) - sum(ph))
+    ph = _phase(c, clk, d); worth = _steady(c, clk, [t for t, _, hi in ph if hi]); ph = [hi for *_, hi in ph]; ev += worth * sum(ph) - 2 * (len(ph) - sum(ph))
     if out: yield _result("ps2", ev + 2 - PENALTY * bad, dict(clk=clk, data=d), data=out)
+
+ROM_COMMANDS = {0x33: "read serial", 0x55: "match serial", 0xF0: "search", 0xCC: "skip serial", 0xEC: "alarm search"}
+
+def try_can(c, p):
+    """Standard CAN data frames. The 15-bit checksum does nearly all the work: luck passes it 1 time in 32,768."""
+    if not c.start(p): return
+    pl = c.pulses(p); w = sorted(x for x, _ in pl if x < GAP)
+    if len(w) < 8: return
+    for k in (1, 2):                                        # shortest pulse seen is 1 or 2 bits
+        T = median(w[:max(1, len(w) // 6)]) / k
+        for _ in range(4):
+            fit = [(x, round(x / T)) for x in w if x < 5.4 * T and round(x / T) and abs(x / T - round(x / T)) < .3]
+            if not fit: break
+            T = sum(x * n for x, n in fit) / sum(n * n for _, n in fit)
+        if not fit or T < 4: continue
+        frames, cur = [], []                                # a frame ends when the wire stays high for 7 bits
+        for x, v in pl:
+            n = round(x / T)
+            if v and n >= 7:
+                if cur: frames.append(cur)
+                cur = []
+            else: cur += [v] * n
+        whole = not c.full and c.final >> p & 1             # otherwise the recording may stop inside the last frame
+        if cur and whole: frames.append(cur)
+        got = []
+        for f in frames:
+            f = f + [1] * (16 + -len(f) % 8)
+            got.append(can_frame.decode([sum(b << (7 - i) for i, b in enumerate(f[j:j + 8])) for j in range(0, len(f), 8)]))
+        good = [g for g in got if g]
+        grid = sum(abs(x / T - round(x / T)) < .3 for x in w)
+        if good and grid >= .9 * len(w):                    # pulses on the grid count the same as for UART
+            yield _result("can", 15 * len(good) + .7 * (grid - 1) - (k > 1) - PENALTY * (len(got) - len(good)), dict(bus=p), period=round(T),
+                          bitrate=round(c.hz / T), data=good)
+
+def try_onewire(c, p):
+    """Maxim 1-Wire at standard speed: long reset pulse, answer from the device, then one short or long low pulse per bit."""
+    if not c.start(p): return
+    us = c.hz / 1e6; e = []                                 # a 1 is so much shorter than a 0 that deglitched() may drop it:
+    for x in c.raw[p]:                                      # start from the raw recording and drop only what is too short for 1-Wire
+        if e and x[0] - e[-1][0] < .5 * us: e.pop()
+        else: e.append(x)
+    pl = [((b[0] - a[0]) / us, a[1]) for a, b in zip(e, e[1:])]; ev, bad, out, i = 0., 0, [], 0
+    if not pl or pl[0][1]: return
+    while i < len(pl):
+        if not 430 <= pl[i][0] <= 1000: bad += 1; i += 2; continue      # everything starts with a reset
+        if i + 2 >= len(pl): break
+        if not (10 <= pl[i + 1][0] <= 75 and 50 <= pl[i + 2][0] <= 260): bad += 1; i += 2; continue
+        ev += 6; i += 4; bits = []                          # two pulses inside narrow windows: about 3 bits each
+        while i < len(pl) and pl[i][0] < 430:
+            low = pl[i][0]; slot = low + (pl[i + 1][0] if i + 1 < len(pl) else 999)
+            if .7 <= low <= 130 and slot >= 55: bits.append(int(low < 15.5)); ev += .7
+            else: bad += 1
+            i += 2
+        by = [sum(b << k for k, b in enumerate(bits[j:j + 8])) for j in range(0, len(bits) - 7, 8)]
+        if by:
+            if by[0] in ROM_COMMANDS: ev += log2(256 / len(ROM_COMMANDS))
+            else: bad += 1
+            out.append(dict(command=ROM_COMMANDS.get(by[0], "?"), bytes=by))
+    if out: yield _result("onewire", ev - PENALTY * bad, dict(data=p), data=out)
+
+def _mended(c, clk):
+    """Noise can split a clock pulse or swallow one. In an even clock both leave a mark: a pulse far too short, or one 3 times too long."""
+    e = list(c.edges[clk]); m = median(b[0] - a[0] for a, b in zip(e, e[1:])); out, fixes = [], 0
+    for x in e:
+        if out and x[0] - out[-1][0] < .5 * m: out.pop(); fixes += 1; continue
+        if out and 2.5 * m < x[0] - out[-1][0] < 3.5 * m:
+            t, v = out[-1]; w = (x[0] - t) / 3; out += [(t + w, 1 - v), (t + 2 * w, v)]; fixes += 1
+        out.append(x)
+    return out, fixes
+
+def try_swd(c, clk, dio):
+    yield from _swd(c, clk, dio)
+    e, fixes = _mended(c, clk)
+    if 0 < fixes <= 3 and len(e) >= 24:                     # try again with the damage repaired; every repair costs evidence
+        keep = c.edges[clk]; c.edges[clk] = e
+        for r in _swd(c, clk, dio): r["bits"] = round(r["bits"] - 3 * fixes, 1); yield r
+        c.edges[clk] = keep
+
+def _swd(c, clk, dio):
+    """ARM debug port. Host and chip take turns on one data wire, so data moves after different clock edges in each half."""
+    rise = [t for t, v in c.edges[clk] if v]; b = [c.level(dio, t - .5) for t in rise]; ev, bad, out, i, turns = 0., 0, [], 0, []
+    if len(b) < 12: return
+    w = [x for x, _ in c.pulses(clk)]; m = median(w)
+    if sum(abs(x - m) <= max(1.5, .1 * m) for x in w) < .75 * len(w): return      # a clock ticks evenly; a hand-turned knob does not
+    while i < len(b):
+        if not b[i]: i += 1; continue                       # idle
+        ones = next((k for k in range(i, len(b)) if not b[k]), len(b)) - i
+        if ones >= 50: i += ones; continue                  # line reset
+        r = b[i:i + 8]
+        if len(r) < 8 or len(b) < i + 12: break
+        if sum(r[1:5]) % 2 != r[5] or r[6:] != [0, 1]: bad += 1; i += max(8, ones); continue
+        ack = {(1, 0, 0): "ok", (0, 1, 0): "wait", (0, 0, 1): "fault"}.get(tuple(b[i + 9:i + 12]))
+        read = r[2]; start = i + 12 + (not read); d = b[start:start + 33]
+        if not ack: bad += 1; i += 8; continue
+        ev += 3 + log2(8 / 3); t = dict(port="AP" if r[1] else "DP", read=bool(read), address=r[3] << 2 | r[4] << 3, ack=ack)
+        if ack != "ok": i += 13; turns.append((i - 5, i)); out.append(t); continue
+        turns.append((i + 8, i + 12 + 34 * read))
+        if len(d) < 33: out.append(t); break
+        if sum(d[:32]) % 2 == d[32]: ev += 1; t["data"] = sum(x << k for k, x in enumerate(d[:32]))
+        else: bad += 1
+        out.append(t); i += 46
+    if not out: return
+    ph = _phase(c, clk, dio); ours = lambda t: any(rise[a] - 2 <= t < rise[min(b, len(rise) - 1)] for a, b in turns)
+    host = [(t, hi) for t, _, hi in ph if not ours(t)]; chip = [(t, hi) for t, _, hi in ph if ours(t)]
+    for side, edge in ((host, 0), (chip, 1)):               # host: usually after the falling edge; chip: after the rising edge
+        ok = [t for t, hi in side if hi == edge]; ev += _steady(c, clk, ok) * len(ok) - 2 * (len(side) - len(ok))
+    yield _result("swd", ev - PENALTY * bad - 2, dict(clk=clk, dio=dio), half_period=round(median(w for w, _ in c.pulses(clk))), data=out)
 
 def hypotheses(c, pins):
     for p in pins:
-        for f in (try_uart, try_ws2812, try_pwm): yield from f(c, p)
+        for f in (try_uart, try_ws2812, try_pwm, try_can, try_onewire): yield from f(c, p)
     for a, b in permutations(pins, 2):
         yield from try_i2c(c, a, b); yield from try_ps2(c, a, b)
+        if len(c.edges[a]) >= 24: yield from try_swd(c, a, b)
         if len(c.edges[a]) >= 16:
             yield from try_spi(c, a, [b])
             for d in pins:
