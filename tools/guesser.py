@@ -6,6 +6,7 @@ evidence; each broken rule costs PENALTY bits. The best hypothesis wins if it ha
 MIN_BITS, i.e. luck alone would do this less than 1 time in 2**MIN_BITS. Otherwise the
 answer is "unknown": a wrong answer is worse than none.
 """
+from bisect import bisect
 from itertools import permutations
 from math import log2
 from statistics import median
@@ -17,7 +18,7 @@ MIN_BITS, PENALTY, GAP = 10, 6, 0xFFFF
 class Capture:
     """level0: byte of wire levels at the start; log: [(levels, clocks since last change)]"""
     def __init__(s, level0, log, clk_hz, full=128):
-        s.level0, s.hz, s.full = level0, clk_hz, len(log) >= full
+        s.level0, s.hz, s.full, s.log = level0, clk_hz, len(log) >= full, log
         t, lv = 0, level0; s.edges = {p: [] for p in range(8)}
         for i, (v, dt) in enumerate(log):
             t = t + dt if i else 0
@@ -50,8 +51,14 @@ class Capture:
 
 def _result(name, bits, pins, **k): return dict(protocol=name, bits=round(bits, 1), pins=pins, **k)
 
+def _clocklike(c, p):
+    """Nearly all pulses equal: a clock with pauses. As a UART it would have to send the letter U over and over."""
+    w = sorted(x for x, _ in c.pulses(p)); m = w[len(w) // 2] if w else 0
+    return len(w) >= 16 and sum(abs(x - m) <= max(2, .25 * m) for x in w) > .85 * len(w)
+
 def try_uart(c, p):
     if any(try_pwm(c, p)): return                           # perfectly regular: not data
+    if _clocklike(c, p): return
     for idle in (1, 0):
         if c.start(p) != idle or (not c.full and c.edges[p][-1][1] != idle): continue
         # pauses between bytes can have any length, so only pulses away from idle must fit the grid
@@ -73,7 +80,9 @@ def try_uart(c, p):
                 r = _uart_frames(c, p, T, idle, par)
                 if not r: continue
                 data, bad, short = r; n = len(data)
-                if n < 2 or bad > .1 * n or len({m for _, m in fit}) < 2: continue   # all pulses equal = square wave
+                if n < 2 or bad > .1 * n or len({m for _, m in fit}) < (3 if len(w) >= 40 else 2): continue
+                # all pulses equal = square wave; only two lengths in a long recording = a pulse-width or FM code, not bytes
+                if n >= 12 and len(act) <= 1.15 * n: continue   # one pulse per byte, every time: the bits are in the pulse widths
                 # stop bit right: 1 bit each; parity right: 1 bit each; pulse on the grid: 0.7 each
                 ev = n + (n if par else 0) + .7 * max(0, sum(grid) - 1) - PENALTY * (bad + breaks) - 2 * (k > 1) - 4 * (idle == 0)
                 yield _result("uart", ev, dict(rx=p), period=round(T), baud=_snap(c.hz / T), parity=par or "none",
@@ -141,11 +150,20 @@ def _steady(c, clk, times):
     off.sort(); cut = len(off) // 10; width = off[-1 - cut] - off[cut] + 2
     return min(2.5, max(1, log2(2 * median(w for w, _ in c.pulses(clk)) / width)))
 
+def _ticks(c, clk):
+    """Most cycles of a real clock last about equally long, whatever its duty cycle; pauses are rare."""
+    e = [t for t, v in c.edges[clk] if v]; w = [b - a for a, b in zip(e, e[1:])]
+    if len(w) < 6: return True
+    m = median(w); return sum(abs(x - m) <= .35 * m for x in w) >= .6 * len(w)
+
 def try_i2c(c, scl, sda):
-    if not (c.start(scl) and c.start(sda)): return
+    if not _ticks(c, scl): return
+    late = not (c.start(scl) and c.start(sda))              # caught in the middle: ignore everything up to the first START
     ev, bad, n, starts, by, bits, on = 0., 0, 0, 0, [], [], False
     if len(c.edges[scl]) < 2: return
-    worth = _steady(c, scl, [t for t, _, hi in _phase(c, scl, sda) if not hi])
+    low = [t for t, _, hi in _phase(c, scl, sda) if not hi]; m = 6 * median(x for x, _ in c.pulses(scl)); ce = [t for t, _ in c.edges[scl]]
+    brisk = [t for t in low if (i := bisect(ce, t + 2)) and t - ce[i - 1] < m and (i == len(ce) or ce[i] - ce[i - 1] < m)]
+    worth = max(_steady(c, scl, low), _steady(c, scl, brisk) if len(brisk) >= .7 * len(low) else 1)   # a device may hold the clock low while it thinks
     items = sorted([(t + .5, "k", v) for t, v in c.edges[scl]] + [(t, "s" if hi else "d", v) for t, v, hi in _phase(c, scl, sda)])
     def close():
         nonlocal ev, bad
@@ -160,17 +178,24 @@ def try_i2c(c, scl, sda):
         elif kind == "d": ev += worth if on else 0        # data moved while the clock was low
         elif kind == "s":
             if on: close()
-            elif v: bad += 1
-            bits = []; on = v == 0; starts += on; ev += 1
+            elif v: bad += not late
+            late = False; bits = []; on = v == 0; starts += on; ev += 1
     if on:
         if c.full: by.extend(sum(b << (7 - i) for i, b in enumerate(bits[k:k + 8])) for k in range(0, len(bits) - 8, 9))
         else: bad += 1
-    if not starts or not by: return
+    if not starts and late:                                 # never saw a START: only the data timing counts
+        ph = _phase(c, scl, sda); low = sum(not hi for *_, hi in ph); by = []
+        if low < 4 or low < len(ph): return
+        ev, bad = worth * low - 2, 0
+    elif not starts or not by or bad > 1 + .2 * (starts + len(by)): return
     rise = [t for t, v in c.edges[scl] if v]; per = median([b - a for a, b in zip(rise, rise[1:])] or [GAP])
-    yield _result("i2c", ev - PENALTY * bad, dict(scl=scl, sda=sda), khz=round(c.hz / per / 1000), data=by, address=by[0] >> 1)
+    yield _result("i2c", ev - PENALTY * bad, dict(scl=scl, sda=sda), khz=round(c.hz / per / 1000), data=by, address=by[0] >> 1 if by else None, partial=not by)
 
 def try_spi(c, sck, data, cs=None):
+    if cs is None and not _ticks(c, sck): return
     ce = c.edges[sck]; idle = c.start(sck)
+    if median(x for x, _ in c.pulses(sck)) >= GAP: return   # slower than the recorder can time: a control line, not a clock
+    if any(len(c.edges[d]) >= 12 and any(try_pwm(c, d)) for d in data): return     # a counter's outputs are not a clock and data
     if cs is not None:
         if not c.start(cs): return
         wins, a = [], None
@@ -187,12 +212,13 @@ def try_spi(c, sck, data, cs=None):
         wins.append((a - 1, last + w, not c.full))
     ev, bad = 0., 0
     if cs is not None: bad += sum(not any(a <= t <= b for a, b, _ in wins) for t, _ in ce)
-    nclk = 0
+    nclk = 0; whole_n = [sum(a <= t <= b for t, _ in ce) for a, b, w in wins if w]
+    odd = sum(k % 16 in (2, 14) for k in whole_n); rare = odd <= 1 or odd < .3 * len(whole_n)
     for a, b, whole in wins:
         k = sum(a <= t <= b for t, _ in ce); nclk += k // 2
         if whole:
             if k and k % 16 == 0: ev += 4 + (2 if cs is not None else 0)   # whole bytes inside the select window
-            elif k: bad += .5 if k % 16 in (2, 14) else 1       # noise can hide or add a single clock
+            elif k: bad += .5 if k % 16 in (2, 14) and rare else 1   # noise can hide or add a single clock, but not every time
     if nclk < 8: return
     if cs is not None and c.end:                            # select only moves while the clock rests: worth more if rests are rare
         rest = c.end - sum(min(b, max(t for t, _ in ce)) - a for a, b, _ in wins if any(a <= t <= b for t, _ in ce))
@@ -282,7 +308,7 @@ def try_onewire(c, p):
             if by[0] in ROM_COMMANDS: ev += log2(256 / len(ROM_COMMANDS))
             else: bad += 1
             out.append(dict(command=ROM_COMMANDS.get(by[0], "?"), bytes=by))
-    if out: yield _result("onewire", ev - PENALTY * bad, dict(data=p), data=out)
+    if any(x["command"] != "?" for x in out): yield _result("onewire", ev - PENALTY * bad, dict(data=p), data=out)
 
 def _mended(c, clk):
     """Noise can split a clock pulse or swallow one. In an even clock both leave a mark: a pulse far too short, or one 3 times too long."""
@@ -306,8 +332,8 @@ def _swd(c, clk, dio):
     """ARM debug port. Host and chip take turns on one data wire, so data moves after different clock edges in each half."""
     rise = [t for t, v in c.edges[clk] if v]; b = [c.level(dio, t - .5) for t in rise]; ev, bad, out, i, turns = 0., 0, [], 0, []
     if len(b) < 12: return
-    w = [x for x, _ in c.pulses(clk)]; m = median(w)
-    if sum(abs(x - m) <= max(1.5, .1 * m) for x in w) < .75 * len(w): return      # a clock ticks evenly; a hand-turned knob does not
+    w = [y - x for x, y in zip(rise, rise[1:])]; m = median(w)
+    if sum(abs(x - m) <= max(1.5, .3 * m) for x in w) < .75 * len(w): return      # a clock ticks evenly; a hand-turned knob does not
     while i < len(b):
         if not b[i]: i += 1; continue                       # idle
         ones = next((k for k in range(i, len(b)) if not b[k]), len(b)) - i
@@ -350,16 +376,62 @@ def hypotheses(c, pins):
 
 def _wires(r): return sum(len(v) if isinstance(v, list) else 1 for v in r["pins"].values())
 
-def guess(c):
-    """Returns a list of explanations, best first, covering as many active wires as possible."""
-    c.deglitched(); left, out = list(c.active), []
+def _key(r): return r["protocol"], str(sorted(r["pins"].items()))
+
+def guess(*caps):
+    """One or more recordings of the same wires -> list of explanations, best first, covering as many wires as possible.
+    Evidence from separate recordings adds up; a recording that an explanation should fit but doesn't counts against it."""
+    for c in caps: c.deglitched()
+    # "pwm" only says that a wire ticks steadily, so any real protocol with enough evidence goes first
+    left, out = sorted({p for c in caps for p in c.active}), []
     while left:
+        total, best, seen = {}, {}, {}
+        for c in caps:
+            here = {}
+            for r in hypotheses(c, [p for p in left if p in c.active]):
+                k = _key(r)
+                if k not in here or r["bits"] > here[k]["bits"]: here[k] = r
+            for k, r in here.items():
+                total[k] = total.get(k, 0) + r["bits"]; seen[k] = seen.get(k, 0) + 1
+                if k not in best or (bool(r.get("data")), r["bits"]) > (bool(best[k].get("data")), best[k]["bits"]): best[k] = r
+        best = {k: r for k, r in best.items() if not r.get("partial")}      # such recordings support, but never prove
+        for k, r in best.items():
+            pins = [q for v in r["pins"].values() for q in (v if isinstance(v, list) else [v])]
+            able = sum(all(len(c.edges[p]) >= 8 for p in pins) for c in caps)
+            best[k] = r = {**r, "bits": round(total[k] - PENALTY * max(0, able - seen[k]), 1)}
+        # Plain clock + data is the loosest rule of all. If the same two wires also keep the much stricter I2C rules
+        # (STARTs, 9-bit frames) in every recording, they are I2C.
+        for k, r in best.items():
+            if r["protocol"] == "i2c" and r["bits"] >= MIN_BITS:
+                q = best.get(("spi", str(sorted(dict(sck=r["pins"]["scl"], data=[r["pins"]["sda"]]).items()))))
+                if q and q["bits"] >= r["bits"]: r["bits"] = round(q["bits"] + 1, 1)
         # A lone clock wire also looks like a square wave, so an explanation that ties
         # more wires together wins, as long as it has enough evidence of its own.
-        h = sorted((r for r in hypotheses(c, left) if r["bits"] >= MIN_BITS), key=lambda r: (-_wires(r), -r["bits"]))
+        h = sorted((r for r in best.values() if r["bits"] >= MIN_BITS), key=lambda r: (-_wires(r), r["protocol"] == "pwm", -r["bits"]))
         if not h: break
-        best = h[0]; out.append(best)
-        used = [q for v in best["pins"].values() for q in (v if isinstance(v, list) else [v])]
+        out.append(h[0])
+        used = [q for v in h[0]["pins"].values() for q in (v if isinstance(v, list) else [v])]
         left = [p for p in left if p not in used]
     if left or not out: out.append(dict(protocol="unknown", bits=0, pins=dict(wires=left)))
     return out
+
+def investigate(record, wires=0xFF, slow=10):
+    """What a host does with a live bus. record(mask, slowdown) returns a few recordings of the wires in mask, made with
+    Parrot's clock divided by slowdown. Look at everything first; look again at whatever is still unexplained:
+    each wire alone (a busy neighbour can fill the recorder), and with a slower clock if the pauses overflow the timer."""
+    first = record(wires, 1); out = guess(*first)
+    for div in (1, slow):
+        todo = [p for r in out if r["protocol"] == "unknown" for p in r["pins"]["wires"]]
+        if not todo: break
+        known = [r for r in out if r["protocol"] != "unknown"]; quiet = [p for p in range(8) if wires >> p & 1 and not any(p in c.active for c in first)]
+        if div > 1:                                         # all the unexplained wires together, slower
+            caps = record(sum(1 << p for p in todo), div)
+            if any(dt >= GAP for c in first for _, dt in c.log) and caps: out = known + guess(*caps)
+        elif len(todo) + len(known) + len(quiet) > 1:
+            found = []
+            for p in todo + quiet:
+                caps = record(1 << p, div); g = guess(*caps) if caps else []
+                found += [r for r in g if r["protocol"] not in ("unknown", "pwm")]
+            got = [q for r in found for v in r["pins"].values() for q in [v]]
+            rest = [p for p in todo if p not in got]; out = known + found + ([dict(protocol="unknown", bits=0, pins=dict(wires=rest))] if rest else [])
+    return out or [dict(protocol="unknown", bits=0, pins=dict(wires=[]))]

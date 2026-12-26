@@ -88,7 +88,7 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - USB and Ethernet are not supported.
 - CAN needs an outside transceiver chip. Parrot does not acknowledge other nodes' frames or back off when two nodes start together, and at 500 kbit/s the host link must run near its top speed to keep the queue filled.
 - One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
-- The guesser does not recognise extended (29-bit) or remote CAN frames, or 1-Wire at overdrive speed.
+- The guesser does not recognise remote CAN frames, or 1-Wire at overdrive speed.
 
 ## AI use
 The first version of the design, tools, tests and documentation was written with Claude (Anthropic), which also ran the simulations. The SWD, 1-Wire and CAN programs, the guesser's CAN, 1-Wire and SWD support, its improved SPI scoring, and their tests were written with Claude too. Keep this section up to date as the project changes.

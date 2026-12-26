@@ -1,4 +1,4 @@
-"""Turn CAN 2.0A frames into wire bits and back. The host does this; the chip only times bits."""
+"""Turn CAN frames into wire bits (standard format) and back (standard and extended). The host does this; the chip only times bits."""
 
 def crc15(bits):
     r = 0
@@ -33,7 +33,7 @@ def decode(raw):
     """Bytes from protocols.can_rx -> dict(id, data, acked), or None if the frame is damaged."""
     wire = [b for d in raw for b in _bits(d, 8)]
     if 0 not in wire: return None
-    bits, run, last, need, i = [], 0, None, 19, wire.index(0)
+    bits, run, last, need, head, i = [], 0, None, 14, 0, wire.index(0)
     while len(bits) < need or run == 5:
         if i >= len(wire): return None
         b = wire[i]; i += 1
@@ -44,10 +44,13 @@ def decode(raw):
         run = run + 1 if b == last else 1
         last = b
         bits.append(b)
-        if len(bits) == 19:
-            if bits[12] or bits[13]: return None        # remote and extended frames: not supported
-            need = 19 + 8 * min(8, int("".join(map(str, bits[15:19])), 2)) + 15
+        if len(bits) == 14: head = 39 if bits[13] else 19   # the extended format has 18 more identifier bits
+        if len(bits) == 14: need = head
+        if len(bits) == head and need == head:
+            if bits[32 if head == 39 else 12]: return None  # remote frames carry no data: not supported
+            need = head + 8 * min(8, int("".join(map(str, bits[head - 4:head])), 2)) + 15
     val = lambda x: int("".join(map(str, x)), 2)
     if crc15(bits[:-15]) != val(bits[-15:]) or len(wire) < i + 3 or not (wire[i] and wire[i + 2]): return None
-    body = bits[19:-15]
-    return dict(id=val(bits[1:12]), data=[val(body[k:k + 8]) for k in range(0, len(body), 8)], acked=not wire[i + 1])
+    body = bits[head:-15]
+    ident = val(bits[1:12] + bits[14:32]) if head == 39 else val(bits[1:12])
+    return dict(id=ident, data=[val(body[k:k + 8]) for k in range(0, len(body), 8)], acked=not wire[i + 1])
