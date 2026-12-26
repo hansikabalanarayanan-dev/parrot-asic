@@ -690,3 +690,14 @@ async def test_listen_then_talk_swd(dut):
     for n in (4, 8, 8, 8, 8, 2): await c.send(0, n - 1, 1); out.append((await c.recv(0))[0] >> (8 - n))
     assert got == [0xA5 >> i & 1 for i in range(8)], got
     assert (out[0] >> 1, sum(b << 8 * i for i, b in enumerate(out[1:5])), out[5] & 1) == (1, ID, par); t.cancel()
+
+@cocotb.test()
+async def test_can_reader_rejects_any_flipped_bit(dut):
+    """Host tool only: flip each bit of a frame in turn, stuff bits included. None may be accepted."""
+    import can_frame
+    for data in ([], [0] * 8, [0xFF] * 4, [rnd.randrange(256) for _ in range(5)]):
+        good = can_frame.encode(0x123, data); wire = "".join(f"{b:08b}" for b in good)
+        assert can_frame.decode(good) == dict(id=0x123, data=data, acked=False)
+        for i in range(len(wire.rstrip("1"))):
+            bad = wire[:i] + "10"[int(wire[i])] + wire[i + 1:]
+            assert can_frame.decode([int(bad[k:k + 8], 2) for k in range(0, len(bad), 8)]) is None, f"flipped bit {i} accepted"

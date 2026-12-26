@@ -27,19 +27,29 @@ BUGS = [  # file, original text, broken text
     ("listener.v", "(sel==2) ? 3'd3 : 3'd7", "3'd0"),
     ("listener.v", "dt >= {quiet,8'd0}", "1'b1"),
     ("listener.v", "|(chg & watch)", "|chg"),
+    # bugs in programs and host tools, written as "tools/<file>"
+    ("tools/protocols.py", "        @ in dio            ;", "        @ in dio msb        ;"),
+    ("tools/protocols.py", "  read: set dio z\n", "  read: nop\n"),
+    ("tools/protocols.py", "        ldi y 79\n", "        ldi y 74\n"),
+    ("tools/protocols.py", "        @ out d od ", "        @ out d "),
+    ("tools/protocols.py", "  edge: sync half           ;", "  edge: nop                 ;"),
+    ("tools/protocols.py", "        jmp txe end\n", "        jmp end\n"),
+    ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
+    ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]
 sh = lambda cmd, cwd: subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
+where = lambda f: f if "/" in f else "src/" + f
 def trial(bug):
     f, old, new = bug
     with tempfile.TemporaryDirectory() as t:
         d = Path(t) / "p"; shutil.copytree(ROOT, d, ignore=shutil.ignore_patterns("sim_build", "engine_*", ".git", "*.fst"))
-        s = (d / "src" / f).read_text(); assert s.count(old) == 1, f"text not unique: {old}"
-        (d / "src" / f).write_text(s.replace(old, new)); caught = []
+        s = (d / where(f)).read_text(); assert s.count(old) == 1, f"text not unique: {old}"
+        (d / where(f)).write_text(s.replace(old, new)); caught = []
         if f == "engine.v":
             r = sh('yowasp-sby --yosys "$(which yowasp-yosys)" --smtbmc "$(which yowasp-yosys-smtbmc)" -f engine.sby prove', d / "formal")
             if "DONE (FAIL" in r.stdout or ("DONE (UNKNOWN" in r.stdout and "Assert failed" in r.stdout): caught.append("proof")
             elif "DONE (PASS" not in r.stdout: raise RuntimeError("proof tool broke, result means nothing:\n" + r.stdout[-800:])
-        r = sh("timeout 400 make", d / "test")
+        r = sh("timeout 900 make", d / "test")
         bad = re.findall(r"\*\* test\.test_(\w+)\s+FAIL", r.stdout)
         if bad: caught.append("tests: " + ", ".join(bad[:3]) + (" ..." if len(bad) > 3 else ""))
         elif "FAIL=0" not in r.stdout: caught.append("tests hang or crash")
