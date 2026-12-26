@@ -73,3 +73,8 @@ The first bug-planting round found gaps in the tests (jump conditions, full buff
 
 ## AI use
 The first version of the design, tools, tests and documentation was written with Claude (Anthropic), which also ran the simulations. Keep this section up to date as the project changes.
+
+## To the Jane Street hardware team
+Hi! If you made it this far down the README, could you slide me some swag? Please speed I need this
+
+Hansika
