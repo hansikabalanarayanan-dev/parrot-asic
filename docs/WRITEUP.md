@@ -13,6 +13,8 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **The official Tiny Tapeout layout and precheck pass** at 60 MHz on 8x4 tiles.
 - **It speaks 9 protocols**, and none of them has its own block for these wires.
 - **Three of those were added after the first layout passed.** SWD, 1-Wire and CAN needed new programs and no change to the chip.
+- **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
+- **Software we didn't write agrees with it.** The sigrok project's decoders read all 21 of Parrot's transmissions exactly as sent, in eight protocols.
 - **All 28 tests pass.** The 27 that exercise the chip also pass on its final gates, and formal proofs cover every possible program.
 - **It has not run on real hardware yet.** An FPGA version is built and passes in simulation.
 
@@ -113,15 +115,37 @@ The guesser treats this as a question of evidence. Every protocol it knows is a 
 
 It runs on the host, so it can keep learning after the chip is made. CAN, 1-Wire and SWD were added that way.
 
-![Accuracy by signal type: most are above 98 percent, SWD is lowest at 87.2 percent](img/guesser-accuracy.png)
+### The exam we didn't write
+
+In our own simulator the guesser looks excellent: eight of ten signal types score above 97%. But that simulator was built alongside the guesser, so the two can share blind spots.
+
+So we gave it a harder exam. The [sigrok project](https://sigrok.org) keeps a public library of logic analyzer recordings: thermometers, memory chips, game controllers, stage lights, motor drivers. We replayed them exactly as Parrot would record them, with 60 MHz time stamps, 128 changes and the same timer limit.
+
+The library was split in two by device. The guesser could be improved with one half only. The rules and the finished guesser were [published](https://github.com/hansikabalanarayanan-dev/parrot-asic/commit/2a08efb) before the other half was run, once.
+
+![Exam results on real devices. Old guesser: 63 right, 56 unknown, 20 wrong. New guesser: 87, 37, 15. After fixing bugs: 93, 35, 11. Learning half: 348, 20, 1](img/real-devices.png)
+
+*Recordings of buses the guesser has been taught. The third row came after we studied the exam's mistakes, so it is no longer a blind result.*
+
+**63% is far below our simulator's score, and it is the number to trust.** Many of the misses have a clear cause. Eight recordings are CAN FD, a newer format it was never taught. Eight are stage lights sending one value over and over, which looks like a plain square wave. Eight were 1-Wire devices, and those were a real bug: the guesser only knew 1-Wire if the recording began at a reset pulse. It now gets 11 of 11.
+
+Buses it was never taught are the other weak spot. In the blind run it correctly said "unknown" to 43 of 73 and gave the rest a wrong name. After the fixes it is 50 of 73.
+
+### What real devices taught it
+
+- **One recording is not enough.** Evidence from up to five recordings now adds up.
+- **Look again, differently.** If something stays unexplained, the host records each wire alone, then runs the chip ten times slower so that slow buses fit the timer. The chip already allowed both, so nothing in the hardware changed.
+- **Nine is a clue.** I2C sends 9 clocks per byte and SPI sends 8. The old guesser excused the ninth as noise, and called several real I2C devices SPI.
+
+### Under controlled noise
+
+![Accuracy in simulation: eight of ten signal types score above 97 percent, PWM 94.8 percent, SWD lowest at 88.3 percent](img/guesser-accuracy.png)
 
 *1,000 simulated recordings per signal type, using a random seed kept out of tuning, with 4% timing jitter, noise spikes and the chip's noise filter on. Black marks show 95% confidence intervals.*
 
-SWD is the weak spot. One noise spike in a short recording can hide a clock pulse, and the guesser then usually says "unknown". Recording again is the fix.
+SWD is the weak spot here. One noise spike in a short recording can hide a clock pulse, and the guesser then usually says "unknown". Recording again is the fix.
 
-These signals came from a simulator built alongside the guesser, so the two may share blind spots. Real devices may score lower.
-
-### What the wrong answers taught
+### What earlier mistakes taught it
 
 - **A clock looks innocent on its own.** Early versions kept calling an I2C clock wire "a square wave". The guesser now prefers an explanation that ties more wires together, if it has enough evidence by itself.
 - **Real senders pause.** The first UART decoder assumed that gaps between bytes were whole bits. They aren't. Only pulses away from the idle level have to fit the grid.
@@ -135,11 +159,15 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 |---|---|---|
 | 28 tests with separate device models | Wrong behavior at the pins | All pass |
 | The 27 chip tests on the final gates | Errors added by synthesis and layout | All pass |
+| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 21 of 21 match |
+| 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
 | Planted bugs | Weak tests | 30 of 30 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.
+
+**Outside software gets a vote.** The decoders from sigrok, a widely used logic analyzer project, share no code with Parrot. They read its UART, SPI, I2C, WS2812, JTAG, SWD, 1-Wire and CAN signals and must recover exactly what was sent. If a tenth of any signal is frozen, the comparison fails, as it should. PS/2 is not included because Parrot only listens to it.
 
 **The proofs cover every program.** They assume only that the host keeps the tick length fixed at two or more clocks. Then an engine never reads an empty queue or overfills a full one, `@` never fires early, a missed tick is always reported and never falsely, and a stopped engine drives nothing.
 
@@ -168,17 +196,20 @@ The `fpga/` folder has the same design files built for a Sipeed Tang Nano 20K, c
 
 ## What it can't do
 
+- On a real bus of a kind it was never taught, the guesser may still give a wrong name instead of "unknown".
 - Low-speed USB and 10 Mbit Ethernet are not supported.
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.
 - CAN needs an outside transceiver. Parrot doesn't acknowledge other nodes' frames or give way when two nodes start together.
 - Programs are lost at power-off, so the host loads them again.
 
-## How AI was used
+## Who did what
 
-Hansika Balanarayanan leads this project and directed the work. Claude, an AI model made by Anthropic, wrote the chip design, assembler, protocol programs, guesser, tests, proofs and this write-up, and ran the simulations.
+**Hansika Balanarayanan** leads the project. She chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the chip to be something a person could see and build, which led to the FPGA prototype. She also asked for the design to be measured against the other public entries. That review is what led to the exam on real devices and the outside decoders.
 
-One AI wrote both the design and its tests, which is exactly the situation where shared mistakes hide. That is why the planted bugs and the proofs matter so much here. The first shows whether the tests notice real faults, and the second doesn't depend on the tests at all. Real hardware is the check still missing.
+**Claude**, an AI model made by Anthropic, wrote the chip design, assembler, protocol programs, guesser, tests, proofs and this write-up, and ran the simulations.
+
+One AI wrote both the design and its tests, which is exactly the situation where shared mistakes hide. That is why the outside checks matter so much here: recordings and decoders made by other people, planted bugs, and proofs that don't depend on the tests. Real hardware is the check still missing.
 
 ## Run it yourself
 
@@ -187,7 +218,9 @@ One AI wrote both the design and its tests, which is exactly the situation where
 | All tests | `cd test && make` (add `SEED=7` for other random data) |
 | Proofs | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` |
 | Planted bugs | `python3 tools/mutate.py` |
-| Guesser accuracy | `cd tools && python3 evaluate.py 1000 4077` |
+| Guesser, simulated | `cd tools && python3 evaluate.py 1000 9091` |
+| Guesser, real devices | `git clone https://github.com/sigrokproject/sigrok-dumps`, then `python3 tools/evaluate_real.py sigrok-dumps exam` |
+| sigrok's decoders | See the top of `test/sigrok_check.py` |
 | FPGA prototype | See `fpga/README.md` |
 
 The tests need Icarus Verilog and the packages in `test/requirements.txt`. The register map, instruction encodings and external parts are in `docs/info.md`.

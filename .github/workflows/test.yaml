@@ -11,7 +11,7 @@ jobs:
 
       - name: Install iverilog
         shell: bash
-        run: sudo apt-get update && sudo apt-get install -y iverilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog sigrok-cli
 
       # Set Python up and install cocotb
       - name: Setup python
@@ -30,6 +30,13 @@ jobs:
           make
           # make will return success even if the tests fail, so check results.xml for failed tests
           python -m cocotb_tools.check_results results.xml
+
+      - name: Let sigrok's decoders read what the chip said
+        run: |
+          cd test
+          rm -f bus.log
+          make BUS_LOG=$PWD/bus.log
+          /usr/bin/python3 sigrok_check.py bus.log
 
       - name: Test Summary
         uses: test-summary/action@v2.6

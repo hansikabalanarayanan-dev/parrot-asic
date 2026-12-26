@@ -59,6 +59,9 @@ def _clocklike(c, p):
 def try_uart(c, p):
     if any(try_pwm(c, p)): return                           # perfectly regular: not data
     if _clocklike(c, p): return
+    for lv in (0, 1):                                       # bytes make runs of 0s and of 1s in many lengths; codes that
+        w = [x for x, v in c.pulses(p) if v == lv]; m = median(w or [0])      # keep one side constant are not UART
+        if len(w) >= 24 and sum(abs(x - m) <= max(2, .15 * m) for x in w) >= .95 * len(w): return
     for idle in (1, 0):
         if c.start(p) != idle or (not c.full and c.edges[p][-1][1] != idle): continue
         # pauses between bytes can have any length, so only pulses away from idle must fit the grid
@@ -80,7 +83,7 @@ def try_uart(c, p):
                 r = _uart_frames(c, p, T, idle, par)
                 if not r: continue
                 data, bad, short = r; n = len(data)
-                if n < 2 or bad > .1 * n or len({m for _, m in fit}) < (3 if len(w) >= 40 else 2): continue
+                if n < 2 or bad > .1 * n or PENALTY * bad > max(.4 * n, PENALTY) or len({m for _, m in fit}) < (3 if len(w) >= 40 else 2): continue
                 # all pulses equal = square wave; only two lengths in a long recording = a pulse-width or FM code, not bytes
                 if n >= 12 and len(act) <= 1.15 * n: continue   # one pulse per byte, every time: the bits are in the pulse widths
                 # stop bit right: 1 bit each; parity right: 1 bit each; pulse on the grid: 0.7 each
@@ -286,13 +289,17 @@ def try_can(c, p):
 
 def try_onewire(c, p):
     """Maxim 1-Wire at standard speed: long reset pulse, answer from the device, then one short or long low pulse per bit."""
-    if not c.start(p): return
     us = c.hz / 1e6; e = []                                 # a 1 is so much shorter than a 0 that deglitched() may drop it:
     for x in c.raw[p]:                                      # start from the raw recording and drop only what is too short for 1-Wire
         if e and x[0] - e[-1][0] < .5 * us: e.pop()
         else: e.append(x)
     pl = [((b[0] - a[0]) / us, a[1]) for a, b in zip(e, e[1:])]; ev, bad, out, i = 0., 0, [], 0
-    if not pl or pl[0][1]: return
+    while i < len(pl) and (pl[i][1] or not 430 <= pl[i][0] <= 1000): i += 1        # caught in the middle: wait for a reset
+    if i + 2 >= len(pl):                                    # none in view: only the shape of the bits counts
+        low = [(a[0], a[0] + b[0]) for a, b in zip(pl, pl[1:]) if not a[1]]
+        if len(low) >= 16 and all(.7 <= a <= 130 and t >= 55 for a, t in low) and .1 < sum(a < 15.5 for a, _ in low) / len(low):
+            yield _result("onewire", .7 * len(low), dict(data=p), data=[], partial=True)
+        return
     while i < len(pl):
         if not 430 <= pl[i][0] <= 1000: bad += 1; i += 2; continue      # everything starts with a reset
         if i + 2 >= len(pl): break

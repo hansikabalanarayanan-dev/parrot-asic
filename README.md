@@ -75,13 +75,18 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
 | Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 30 of 30 caught: 22 in the chip, 8 in the SWD, 1-Wire and CAN code |
-| Guesser accuracy, with decoys | `cd tools && python3 evaluate.py 1000 4077` | see below |
+| Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 21 of 21 match, 8 protocols |
+| Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
+| Guesser on simulated signals, with decoys | `cd tools && python3 evaluate.py 1000 9091` | see below |
 
-Guesser, 1,000 new recordings per signal type (`evaluate.py 1000 4077`, a seed not used while tuning), 4% jitter, noise spikes, filter on: UART 99.8%, I2C 99.6%, SPI 98.3%, SPI without select, PS/2, WS2812 and CAN 100%, 1-Wire 99.9%, PWM 96.9%, SWD 87.2%. SPI rose from 88.6% and SPI without select from 93.9% on the same recordings after the guesser began measuring how steadily data follows the clock. Signals it was never taught (random edges, Manchester, CAN frames with a wrong checksum, a TV remote, a turning knob) were called "unknown" 98.4-100% of the time. With no noise or jitter every type scores at least 99.9%, except 1-Wire at 94.4%: perfectly even pulses can also fit a UART. The simulator that made these signals was written with the guesser, so real devices may score lower.
+**Real devices.** The sigrok project's public recordings were split in half by device. Rules and guesser were committed (2a08efb) before the exam half was run once. On buses it had been taught, the guesser named 87 of 139 correctly (63%), said "unknown" to 37 and was wrong on 15. The guesser from before this study got 63 right (45%). On buses it was never taught, it correctly said "unknown" to 43 of 73. After fixing the bugs the exam found, which means it is no longer a blind test, the numbers are 93 of 139 and 50 of 73. On the half used for learning it gets 348 of 369.
+
+**Simulated signals**, 1,000 per type (a seed not used while tuning), 4% jitter, noise spikes, filter on: UART, I2C, WS2812, PS/2, CAN and 1-Wire 100%, SPI without select 99.3%, SPI 97.8%, PWM 94.8%, SWD 88.3%. Signals it was never taught were called "unknown" 98.2-100% of the time. This simulator was written with the guesser, which is why it scores so much higher than real devices do.
 
 Bug planting found gaps in the tests (jump conditions, full buffers, one pin guard, the noise filter, illegal CAN bit patterns). New tests now cover them.
 
 ## Known limits
+- On a real bus of a kind it was never taught, the guesser may give a wrong name instead of "unknown" (23 of 73 recordings).
 - Tested in simulation only, never on hardware.
 - Listening cannot tell which SPI data wire is MOSI and which is MISO.
 - Noisy SPI is less reliable at high speed: 97% right above 3 MHz, 99% below (3,000 simulated recordings).
@@ -90,8 +95,8 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
 - The guesser does not recognise remote CAN frames, or 1-Wire at overdrive speed.
 
-## AI use
-The first version of the design, tools, tests and documentation was written with Claude (Anthropic), which also ran the simulations. The SWD, 1-Wire and CAN programs, the guesser's CAN, 1-Wire and SWD support, its improved SPI scoring, and their tests were written with Claude too. Keep this section up to date as the project changes.
+## Who did what, and AI use
+Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations. Keep this section up to date as the project changes.
 
 ## To the Jane Street hardware team
 Hi! If you made it this far down the README, could you slide me some swag? Please speed I need this

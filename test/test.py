@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Parrot tests. The outside devices are written independently of the chip's programs."""
-import os, random, sys
+import json, os, random, sys
 from pathlib import Path
 import cocotb, cocotb.utils
 from cocotb.clock import Clock
@@ -11,6 +11,7 @@ from guesser import Capture, guess
 from parrot_asm import assemble
 
 CLK_NS, CLK_HZ = 16.666, 60_000_000
+BUS_LOG = os.environ.get("BUS_LOG")
 SEED = int(os.environ.get("SEED", "1")); rnd = random.Random(SEED)
 ns = lambda t: Timer(max(1, round(t * 1000)), unit="ps")
 now = lambda: cocotb.utils.get_sim_time("ns")
@@ -24,7 +25,17 @@ class Chip:
         s.clock = cocotb.start_soon(Clock(d.clk, 16666, unit="ps").start())
         d.rst_n.value = 0; await ClockCycles(d.clk, 5); await ns(3)
         d.rst_n.value = 1; await ClockCycles(d.clk, 5); await ns(7)
+        s.wave, s.t0 = [], 0
+        if BUS_LOG: cocotb.start_soon(s.log_bus())
         return s
+    # ---- with BUS_LOG=file, note what was really said so that sigrok_check.py can compare it with other people's decoders
+    async def log_bus(s):
+        while True: s.wave.append((now(), str(s.d.uio_in.value))); await ValueChange(s.d.uio_in)
+    def mark(s): s.t0 = now()
+    def note(s, kind, pins, said, **opt):
+        if BUS_LOG:
+            before = [w for w in s.wave if w[0] <= s.t0][-1:]; part = [(s.t0, before[0][1])] + [w for w in s.wave if w[0] > s.t0]
+            with open(BUS_LOG, "a") as f: f.write(json.dumps(dict(kind=kind, pins=pins, said=said, opt=opt, end=now(), wave=part)) + "\n")
     def pin(s, b, v): s.ui = s.ui & ~(1 << b) | v << b; s.d.ui_in.value = s.ui
     async def xfer(s, data):
         s.pin(1, 0); await ns(s.half); r = []
@@ -190,6 +201,8 @@ async def eeprom_check(c, e, ee, bit_ns):
     assert [x[0] for x in r[1:]] == d, f"read back {r}, wanted {d}"
     r = await i2c_ctl(c, e, [(0x42, 255)]); assert r[0][1] == 1, "absent device must NACK"
     await ns(bit_ns * 3); assert (ee.starts, ee.stops) == (4, 3)
+    return ["START", "W50", "ACK", a, "ACK"] + [v for x in d for v in (x, "ACK")] + ["STOP", "START", "W50", "ACK", a, "ACK", "RESTART", "R50", "ACK",
+            d[0], "ACK", d[1], "ACK", d[2], "NACK", "STOP", "START", "W21", "NACK", "STOP"]
 
 # ---------------- tests
 @cocotb.test()
@@ -203,9 +216,10 @@ async def test_uart_tx(dut):
     c = await boot(dut)
     for baud in (9600, 115200, 1_000_000):
         await c.wr(1, 0); await c.load(0, P.uart_tx(3), round(CLK_HZ / baud), 1 << 3)
-        await c.wr(1, 1); data = [0x55, 0, 255, rnd.randrange(256), rnd.randrange(256)]
+        await c.wr(1, 1); c.mark(); data = [0x55, 0, 255, rnd.randrange(256), rnd.randrange(256)]
         g = cocotb.start_soon(uart_get(c, 3, 5, 1e9 / baud)); await c.send(0, *data)
         assert await g == data; assert (await c.rd(2))[0] == 0, "late or halted"
+        await ns(1e9 / baud); c.note("uart", dict(tx=3), data, baudrate=baud)
 
 @cocotb.test()
 async def test_uart_rx(dut):
@@ -224,11 +238,12 @@ async def test_spi_all_modes(dut):
     for mode in range(4):
         for half in (30, 6):
             await c.wr(1, 0); await c.load(0, P.spi(mode, 0, 1, 2, 3), half, 0b1011); await c.wr(1, 1)
-            await ns(500); dev = SpiDevice(c, mode, 0, 1, 2, 3)
+            await ns(500); c.mark(); dev = SpiDevice(c, mode, 0, 1, 2, 3)
             data = [rnd.randrange(256) for _ in range(4)]
             await c.send(0, 3, *data); r = await c.recv(0, 4); await ns(half * 80)
             assert dev.got == data, f"mode {mode}: device got {dev.got}, wanted {data}"
             assert r == [0x3C] + [x ^ 0xA5 for x in data[:3]], f"mode {mode} half {half}: read {r}"
+            c.note("spi", dict(clk=0, mosi=1, miso=2, cs=3), dict(mosi=data, miso=r), cpol=mode >> 1, cpha=mode & 1)
             dev.t.cancel(); c.drive(2, None)
 
 @cocotb.test()
@@ -237,19 +252,21 @@ async def test_i2c(dut):
     for khz, stretch, lim in ((400, 0, (1300, 600)), (400, 9000, (1300, 600)), (100, 0, (4700, 4000))):
         per = CLK_HZ // (khz * 1000 * 5)
         await c.wr(1, 0); await c.load(1, P.i2c(6, 7), per, 0xC0); await c.wr(1, 2); await ns(500)
-        ee = Eeprom(c, 6, 7, stretch, *lim); await eeprom_check(c, 1, ee, 1e6 / khz); ee.t.cancel()
+        c.mark(); ee = Eeprom(c, 6, 7, stretch, *lim); said = await eeprom_check(c, 1, ee, 1e6 / khz); ee.t.cancel()
+        c.note("i2c", dict(sda=6, scl=7), said)
 
 @cocotb.test()
 async def test_new_protocol_ws2812(dut):
     """LED strip data: the hardware knows nothing about it, only a program was added."""
     c = await boot(dut); await c.load(0, P.ws2812(4), 24, 16); await c.wr(1, 1); await ns(200)
-    data = [rnd.randrange(256) for _ in range(3)]; bits = []
+    data = [rnd.randrange(256) for _ in range(3)]; bits = []; c.mark()
     async def watch():
         while True:
             await c.edge(4, 1); t = now(); await c.edge(4, 0); bits.append(now() - t)
     w = cocotb.start_soon(watch()); await c.send(0, *data); await ns(35000); w.cancel()
     assert all(min(abs(b - 400), abs(b - 800)) <= 40 for b in bits), bits
     assert [b > 600 for b in bits] == [bool(d >> i & 1) for d in data for i in range(7, -1, -1)]
+    await ns(60000); c.note("ws2812", dict(din=4), data)
 
 @cocotb.test()
 async def test_two_protocols_at_once_and_pin_guard(dut):
@@ -388,14 +405,14 @@ async def test_jtag_reads_chip_id(dut):
                 if s == "SDR": st["sr"] = st["sr"] >> 1 | c.bus(tdi) << 31
                 st["s"] = nxt[s][c.bus(tms)]; st["path"].append(st["s"])
             elif st["s"] == "SDR": c.drive(tdo, st["sr"] & 1)
-    c.drive(tdo, 0); await c.load(0, P.jtag(tck, tms, tdi, tdo), 15, 7); await c.wr(1, 1); t = cocotb.start_soon(tap()); r = []
+    c.drive(tdo, 0); await c.load(0, P.jtag(tck, tms, tdi, tdo), 15, 7); await c.wr(1, 1); t = cocotb.start_soon(tap()); r = []; c.mark()
     # TMS 11111 0 1 0 (reset, idle, select), then one more 0 is needed to capture: send 1111 1010 then 0 via data
     for cmd, b in ((0, 0b01011111), (1, 0)): await c.send(0, cmd, b); r += await c.recv(0)
     assert "TLR" in st["path"] and st["s"] == "SDR", st
     out = []
     for n in range(5): await c.send(0, 2 if n == 4 else 1, 0xFF); out += await c.recv(0)
     v = sum(b << 8 * i for i, b in enumerate(r[1:] + out)); assert (v >> 1) & 0xFFFFFFFF == ID, f"{v>>1:x} vs {ID:x}"
-    assert st["s"] == "E1D"; t.cancel()
+    assert st["s"] == "E1D"; c.note("jtag", dict(tck=0, tms=1, tdi=2, tdo=3), ID); t.cancel()
 
 @cocotb.test()
 async def test_noise_filter_and_recording(dut):
@@ -508,8 +525,9 @@ async def test_swd_reads_debug_port_id(dut):
         for n in (4, 8, 8, 8, 8, 2): await c.send(0, n - 1, 1); out.append((await c.recv(0))[0] >> (8 - n))
         return out[0] >> 1, sum(b << 8 * i for i, b in enumerate(out[1:5])), out[5] & 1       # ack, data, parity
     for half in (30, 8):                              # 1 MHz and 3.75 MHz
-        shape["half"] = half; await c.wr(1, 0); await c.load(0, P.swd(clk, dio), half, 1 << clk | 1 << dio); await c.wr(1, 1); await ns(300)
+        shape["half"] = half; await c.wr(1, 0); await c.load(0, P.swd(clk, dio), half, 1 << clk | 1 << dio); await c.wr(1, 1); await ns(300); c.mark()
         assert await ask(0xA5) == (1, ID, bin(ID).count("1") & 1), f"half {half}"
+        c.note("swd", dict(swclk=clk, swdio=dio), ID)
         assert (await ask(0x85))[0] == 7, "wrong parity must be ignored"
         assert (await c.rd(2))[0] == 0, "late or halted"
     assert len(log) == 4; t.cancel(); u.cancel()
@@ -544,12 +562,13 @@ async def test_onewire_sensor(dut):
         while True:
             await ValueChange(sig); await ns(1); assert not int(dut.uio_oe.value) & int(dut.uio_out.value) & 1 << d, "chip drives a shared wire high"
     t = cocotb.start_soon(sensor()); u = [cocotb.start_soon(never_push(x)) for x in (dut.uio_oe, dut.uio_out)]; await c.load(1, P.onewire(d), 360, 1 << d); await c.wr(1, 2)
-    await c.send(1, 0); assert (await c.recv(1))[0] >> 7 == 0, "device not seen"
+    c.mark(); await c.send(1, 0); assert (await c.recv(1))[0] >> 7 == 0, "device not seen"
     await c.send(1, 1, 0x33); assert await c.recv(1) == [0x33]
     got = []
     for _ in range(8): await c.send(1, 1, 0xFF); got += await c.recv(1)
     assert got == sn and crc8(got) == 0, got
     assert st["cmd"] == [0x33] and (await c.rd(2))[0] == 0
+    c.note("onewire", dict(owr=d), sn)
     st["plug"] = False; await c.send(1, 0); assert (await c.recv(1))[0] >> 7 == 1, "nobody is there"; t.cancel(); [x.cancel() for x in u]
 
 @cocotb.test()
@@ -604,7 +623,7 @@ async def test_can_bus(dut):
         raw, d = await hear(bit); await other_sends(0x123, [1, 2, 3], bit, spoil=30); await ns(12 * bit); d.cancel(); await ns(3000)
         assert can_frame.decode(raw) is None, "damaged frame accepted"
         # now the chip sends, the other node checks and acknowledges, and engine 1 watches it happen
-        await c.wr(1, 0); await c.wr(1, 3); await ns(4 * bit); w = cocotb.start_soon(other_listens(bit * 1.004)); data = [0, 0xFF, rnd.randrange(256)]; raw = []
+        await c.wr(1, 0); await c.wr(1, 3); await ns(4 * bit); w = cocotb.start_soon(other_listens(bit * 1.004)); data = [0, 0xFF, rnd.randrange(256)]; raw = []; c.mark()
         for b in can_frame.encode(0x2A5, data):
             await c.send(0, b)
             if (await c.rd(0x1D))[0] & 7: raw += await c.recv(1)
@@ -613,6 +632,7 @@ async def test_can_bus(dut):
             await ns(bit / 3)
         await w; assert got.pop() == (0x2A5, data); assert can_frame.decode(raw) == dict(id=0x2A5, data=data, acked=True), raw
         assert (await c.rd(2))[0] & 0x10 == 0, "sender missed a bit slot"
+        c.note("can", dict(can_rx=rx), dict(id=0x2A5, data=data), nominal_bitrate=khz * 1000)
     wire.cancel()
 
 @cocotb.test()
