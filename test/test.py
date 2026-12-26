@@ -4,7 +4,7 @@ import json, os, random, sys
 from pathlib import Path
 import cocotb, cocotb.utils
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer, ValueChange, with_timeout
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, SimTimeoutError, Timer, ValueChange, with_timeout
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import protocols as P
 from guesser import Capture, guess
@@ -18,11 +18,13 @@ now = lambda: cocotb.utils.get_sim_time("ns")
 
 class Chip:
     """Host driver: only uses the chip's pins, like a real microcontroller would."""
+    running = None
     def __init__(s, dut): s.d = dut; s.ui = 2; s.half = 100
     async def reset(s):
         d = s.d; d.ena.value = 1; d.ui_in.value = 2; d.ext.value = 0; d.ext_oe.value = 0
         s.e = s.oe = 0
-        s.clock = cocotb.start_soon(Clock(d.clk, 16666, unit="ps").start())
+        if Chip.running: Chip.running.cancel()              # after a second boot() there must still be only one clock
+        s.clock = Chip.running = cocotb.start_soon(Clock(d.clk, 16666, unit="ps").start())
         d.rst_n.value = 0; await ClockCycles(d.clk, 5); await ns(3)
         d.rst_n.value = 1; await ClockCycles(d.clk, 5); await ns(7)
         s.wave, s.t0 = [], 0
@@ -267,6 +269,58 @@ async def test_new_protocol_ws2812(dut):
     assert all(min(abs(b - 400), abs(b - 800)) <= 40 for b in bits), bits
     assert [b > 600 for b in bits] == [bool(d >> i & 1) for d in data for i in range(7, -1, -1)]
     await ns(60000); c.note("ws2812", dict(din=4), data)
+
+@cocotb.test()
+async def test_tv_remote(dut):
+    """NEC infrared: one engine flashes an LED at 38 kHz, a model of a receiver module strips the carrier, the other engine decodes.
+    The gate-level run plays it ten times faster, because a real code lasts 68 ms."""
+    c = await boot(dut); led, rx = rnd.sample(range(8), 2); fast = 10 if "yes" in (os.environ.get("GATES"), os.environ.get("FAST")) else 1; u = 562.5e3 / fast
+    c.drive(rx, 1); tick = round(789 / fast)
+    await c.load(0, P.nec_tx(led), tick, 1 << led, led); await c.load(1, P.nec_rx(rx), 50625 // fast, 0, rx); await c.wr(1, 3); await ns(2000)
+    ups, light, marks = [], False, []
+    async def module():                                     # light = six carrier flashes in a row; dark = none for six cycles
+        nonlocal light
+        cyc = 1e9 / 38e3 / fast
+        while True:
+            try: await with_timeout(c.edge(led, 1), max(1, round(cyc * 6)), "ns")
+            except SimTimeoutError:
+                ups.clear()
+                if light: light = False; c.drive(rx, 1); marks.append((now(), 1))
+                continue
+            ups.append(now())
+            if len(ups) > 1: assert abs((ups[-1] - ups[-2]) / cyc - 1) < .01, "carrier is not 38 kHz"
+            if len(ups) >= 6 and not light: light = True; c.drive(rx, 0); marks.append((now(), 0))
+    m = cocotb.start_soon(module()); a, k = rnd.randrange(256), rnd.randrange(256); code = [a, a ^ 255, k, k ^ 255]
+    c.mark(); await c.send(0, *code); assert await c.recv(1, 4) == code
+    await ns(3 * u); t = [y[0] - x[0] for x, y in zip(marks, marks[1:])]       # light, dark, light, dark ...
+    assert len(marks) == 68 and abs(t[0] / u - 16) < .5 and abs(t[1] / u - 8) < .5
+    bits = [t[i + 1] / u for i in range(2, 66, 2)]
+    assert all(abs(t[i] / u - 1) < .25 for i in range(2, 67, 2)) and all(min(abs(b - 1), abs(b - 3)) < .25 for b in bits), "outside NEC timing"
+    assert [b > 2 for b in bits] == [bool(b >> i & 1) for b in code for i in range(8)]
+    if fast == 1: c.note("nec", dict(ir=led), code)
+    assert (await c.rd(2))[0] & 0x30 == 0, "late"
+    async def flash(on, off): c.drive(rx, 0); await ns(on * u); c.drive(rx, 1); await ns(off * u)
+    m.cancel(); await flash(16, 4); await flash(1, 12); await flash(1, 12)      # key held, then a stray flash
+    assert (await c.rd(0x1D))[0] & 7 == 0, "made up a byte"
+
+@cocotb.test()
+async def test_real_tv_remotes(dut):
+    """Real button presses, recorded by the sigrok project (public domain, see real_remotes.json) and played 100 times faster.
+    sigrok's own reading is the expected answer. It gives up after two bytes of the ceiling light's longer addresses,
+    so there the code's built-in check (last byte = opposite of the third) covers the rest."""
+    files = json.loads((Path(__file__).resolve().parent / "real_remotes.json").read_text())
+    for f in files[1:2] if os.environ.get("GATES") == "yes" else files:        # gates are slow to simulate: one remote is enough
+        c = await boot(dut); rx = rnd.randrange(8); c.drive(rx, 1); got = []; v = 1
+        await c.load(0, P.nec_rx(rx), 506, 0, rx); await c.wr(1, 1); await ns(1000)
+        async def host():
+            while True:
+                if (await c.rd(0x15))[0] & 7: got.extend(await c.rd(0x13))
+        h = cocotb.start_soon(host())
+        for t in f["us"]: v = 1 - v; c.drive(rx, v); await ns(t * 10)
+        c.drive(rx, 1); await ns(20000); h.cancel(); codes = [got[i:i + 4] for i in range(0, len(got), 4)]
+        dut._log.info(f"{f['file']}: {codes}")
+        assert len(codes) == len(f["sigrok"]) and all(a[:len(b)] == b for a, b in zip(codes, f["sigrok"])), f"sigrok says {f['sigrok']}"
+        assert all(a[2] ^ a[3] == 255 for a in codes)
 
 @cocotb.test()
 async def test_two_protocols_at_once_and_pin_guard(dut):

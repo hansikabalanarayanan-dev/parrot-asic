@@ -366,3 +366,75 @@ def can_rx(rx):
         push
         ldi y 7
         jmp bit""", rx=rx)
+
+def nec_tx(led):
+    """TV remote (NEC infrared), driving an LED with its 38 kHz carrier. tick = half a carrier cycle,
+    jpin = led. Queue the 4 bytes of a code; bit 0 goes first."""
+    return assemble("""
+        set led 0
+   top: pull
+        sync
+        ldi y 255           ; 9 ms of light: 256 + 86 carrier cycles
+    ha: @ set led 1
+        @ set led 0
+        jmp y-- ha
+        ldi y 85
+    hb: @ set led 1
+        @ set led 0
+        jmp y-- hb
+        ldi y 170           ; 4.5 ms of dark
+    hc: @ nop
+        @ nop
+        jmp y-- hc
+  byte: ldi x 7
+   bit: ldi y 19            ; every bit starts with 21 cycles of light
+     m: @ set led 1
+        @ set led 0
+        jmp y-- m
+        @ set led 1
+        @ out led           ; the data bit stretches the last flash by a few clocks...
+        nop
+        nop
+        nop
+        nop
+        nop
+        ldi y 42
+        jmp !pin gap        ; ...just long enough for the program to read it back
+        ldi y 128           ; a 1 has a longer gap than a 0
+   gap: set led 0
+     g: @ nop
+        jmp y-- g
+        jmp x-- bit
+        jmp txe end
+        pull
+        jmp byte
+   end: ldi y 20            ; a last flash marks the end of the last gap
+     z: @ set led 1
+        @ set led 0
+        jmp y-- z
+        jmp top""", led=led)
+
+def nec_rx(rx):
+    """TV remote receiver, for a 3-pin infrared module (output low = light). tick = 844 us, 1.5 times
+    the short gap; jpin = rx. Returns the 4 bytes of each code. Ignores glitches and 'key held' repeats."""
+    return assemble("""
+   top: wait rx 1
+        wait rx 0 sync
+        @ nop
+        @ nop
+        @ nop
+        @ jmp pin top       ; 3.4 ms later: must still be the long start flash
+        wait rx 1 sync
+        @ nop
+        @ nop
+        @ jmp !pin top      ; 2.5 ms later: a short gap means 'key held'
+        wait rx 0
+        ldi x 3
+  byte: ldi y 7
+   bit: wait rx 1 sync
+        @ in rx             ; still dark after 844 us: it is a 1
+        wait rx 0
+        jmp y-- bit
+        push
+        jmp x-- byte
+        jmp top""", rx=rx)

@@ -11,11 +11,11 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 **Where it stands**
 
 - **The official Tiny Tapeout layout and precheck pass** at 60 MHz on 8x4 tiles.
-- **It speaks 9 protocols**, and none of them has its own block for these wires.
-- **Three of those were added after the first layout passed.** SWD, 1-Wire and CAN needed new programs and no change to the chip.
+- **It speaks 10 protocols**, and none of them has its own block for these wires.
+- **Four of those were added after the first layout passed.** SWD, 1-Wire, CAN and TV remotes needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
-- **Software we didn't write agrees with it.** The sigrok project's decoders read all 21 of Parrot's transmissions exactly as sent, in eight protocols.
-- **All 28 tests pass.** The 27 that exercise the chip also pass on its final gates, and formal proofs cover every possible program.
+- **Software we didn't write agrees with it.** The sigrok project's decoders read all 22 of Parrot's transmissions exactly as sent, in nine protocols.
+- **All 30 tests pass.** The 27 chip tests written before the TV remote also passed on its final gates, and formal proofs cover every possible program.
 - **It has not run on real hardware yet.** An FPGA version is built and passes in simulation.
 
 ## How it works
@@ -101,8 +101,11 @@ Two CAN nodes never have exactly the same clock. Here the trap is set to fire on
 | **SWD** | 24 | Reads an ARM debug port's ID at 1 and 3.75 MHz |
 | **1-Wire** | 29 | Finds a device and reads its serial number, checksum included |
 | **CAN** | 11 send, 8 receive | 125 and 500 kbit/s, damaged frames rejected |
+| **TV remote (NEC)** | 42 send, 20 receive | 38 kHz light, "key held" repeats, 18 button presses from two real remotes |
 
-The three in bold are the real test of flexibility. They were written after the first official layout had passed, and no file in `src/` changed.
+The four in bold are the real test of flexibility. They were written after the first official layout had passed, and no file in `src/` changed.
+
+The TV remote shows how far a program can stretch. Remotes flash their light 38,000 times a second and hide the data in the length of the pauses. One engine makes both the flashing and the pauses, on one pin. For the receiver, we played recordings of two real remotes, a television's and a ceiling light's, into the simulated chip. It read all 18 button presses.
 
 ## Working out an unknown protocol
 
@@ -157,17 +160,17 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 
 | Check | What it catches | Result |
 |---|---|---|
-| 28 tests with separate device models | Wrong behavior at the pins | All pass |
-| The 27 chip tests on the final gates | Errors added by synthesis and layout | All pass |
-| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 21 of 21 match |
+| 30 tests with separate device models | Wrong behavior at the pins | All pass |
+| 27 chip tests on the final gates | Errors added by synthesis and layout | All pass |
+| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 22 of 22 match |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
-| Planted bugs | Weak tests | 30 of 30 caught, after new tests |
+| Planted bugs | Weak tests | 32 of 32 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.
 
-**Outside software gets a vote.** The decoders from sigrok, a widely used logic analyzer project, share no code with Parrot. They read its UART, SPI, I2C, WS2812, JTAG, SWD, 1-Wire and CAN signals and must recover exactly what was sent. If a tenth of any signal is frozen, the comparison fails, as it should. PS/2 is not included because Parrot only listens to it.
+**Outside software gets a vote.** The decoders from sigrok, a widely used logic analyzer project, share no code with Parrot. They read its UART, SPI, I2C, WS2812, JTAG, SWD, 1-Wire, CAN and TV remote signals and must recover exactly what was sent. If a tenth of any signal is frozen, the comparison fails, as it should. PS/2 is not included because Parrot only listens to it.
 
 **The proofs cover every program.** They assume only that the host keeps the tick length fixed at two or more clocks. Then an engine never reads an empty queue or overfills a full one, `@` never fires early, a missed tick is always reported and never falsely, and a stopped engine drives nothing.
 
@@ -197,6 +200,7 @@ The `fpga/` folder has the same design files built for a Sipeed Tang Nano 20K, c
 ## What it can't do
 
 - On a real bus of a kind it was never taught, the guesser may still give a wrong name instead of "unknown".
+- The guesser can't identify JTAG or TV remotes, although Parrot can speak both.
 - Low-speed USB and 10 Mbit Ethernet are not supported.
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.
@@ -220,7 +224,5 @@ One AI wrote both the design and its tests, which is exactly the situation where
 | Planted bugs | `python3 tools/mutate.py` |
 | Guesser, simulated | `cd tools && python3 evaluate.py 1000 9091` |
 | Guesser, real devices | `git clone https://github.com/sigrokproject/sigrok-dumps`, then `python3 tools/evaluate_real.py sigrok-dumps exam` |
-| sigrok's decoders | See the top of `test/sigrok_check.py` |
-| FPGA prototype | See `fpga/README.md` |
 
-The tests need Icarus Verilog and the packages in `test/requirements.txt`. The register map, instruction encodings and external parts are in `docs/info.md`.
+The tests need Icarus Verilog and `test/requirements.txt`. The sigrok check is explained in `test/sigrok_check.py`, the FPGA in `fpga/README.md`, and registers and instructions in `docs/info.md`.

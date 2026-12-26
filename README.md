@@ -15,7 +15,7 @@ Connect Parrot to unknown wires. It records them without driving anything, and s
 | Listener | `src/listener.v` | Records 128 signal changes with exact times, counts edges, filters noise. |
 | Top level | `src/project.v` | Host SPI link, program memory, pin permissions. |
 | Assembler | `tools/parrot_asm.py` | Turns text programs into chip instructions. |
-| Programs | `tools/protocols.py` | UART, SPI (controller and device), I2C (controller and device), PS/2, JTAG, WS2812 LEDs. Added after the layout was finished: SWD, 1-Wire, CAN (send and listen). |
+| Programs | `tools/protocols.py` | UART, SPI (controller and device), I2C (controller and device), PS/2, JTAG, WS2812 LEDs. Added after the layout was finished: SWD, 1-Wire, CAN (send and listen), NEC TV remotes (send and receive). |
 | CAN frames | `tools/can_frame.py` | Host side of CAN: bit stuffing, checksum, frame checks. |
 | Guesser | `tools/guesser.py` | Scores every protocol idea by the evidence for it, or answers "unknown". |
 | FPGA prototype | `fpga/`, `host/` | The same chip files on a Tang Nano 20K, driven by a Raspberry Pi Pico. Not yet tried on real hardware. |
@@ -26,7 +26,7 @@ There is no UART, SPI or I2C block for the protocol pins. (The host link is a fi
 | Asked for | In Parrot |
 |---|---|
 | UART, SPI and I2C | All three, at common UART speeds, SPI modes 0-3, and I2C at 100 and 400 kHz |
-| New protocols after fabrication | SWD, 1-Wire and CAN were added as programs after the layout was finished |
+| New protocols after fabrication | SWD, 1-Wire, CAN and TV remotes were added as programs after the layout was finished |
 | Other suggested protocols | JTAG, SWD, PS/2 and CAN |
 | Stretch goals: low-speed USB, 10 Mbit Ethernet | Not supported |
 | Something new | It identifies an unknown bus, then speaks it |
@@ -51,7 +51,7 @@ bit: @ out tx        ; at each tick, send one bit
 ```
 
 ## New protocols without new hardware
-The chip layout was finished first. SWD, 1-Wire and CAN were written afterwards as programs only: no file in `src/` changed.
+The chip layout was finished first. SWD, 1-Wire, CAN and TV remotes were written afterwards as programs only: no file in `src/` changed.
 
 | Protocol | Words of 64 | What the test's outside device checks |
 |---|---|---|
@@ -59,6 +59,7 @@ The chip layout was finished first. SWD, 1-Wire and CAN were written afterwards 
 | 1-Wire | 29 | Every pulse width, presence, 8-byte serial number with its CRC |
 | CAN send | 11 | Bit stuffing and checksum at 125 and 500 kbit/s, then acknowledges |
 | CAN listen | 8 | Frames from a node whose clock is 0.4% off; a damaged frame is rejected |
+| TV remote (NEC) | 42 send, 20 receive | 38 kHz carrier within 1%, every light and dark time, "key held" repeats; 18 button presses recorded from two real remotes |
 
 The CAN listener shows what traps are for: every edge jumps to one `sync half` instruction, so the bit timer is corrected on every edge.
 
@@ -70,12 +71,12 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 ## Verification
 | Check | How to run | Result |
 |---|---|---|
-| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 28 of 28 pass |
+| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 30 of 30 pass |
 | The 27 of these that use the chip, on its final gates | GitHub `gds` action, `gl_test` job, December 26, 2026 | 27 of 27 pass |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
-| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 30 of 30 caught: 22 in the chip, 8 in the SWD, 1-Wire and CAN code |
-| Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 21 of 21 match, 8 protocols |
+| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 32 of 32 caught: 22 in the chip, 10 in the SWD, 1-Wire, CAN and TV remote code |
+| Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 22 of 22 match, 9 protocols |
 | Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
 | Guesser on simulated signals, with decoys | `cd tools && python3 evaluate.py 1000 9091` | see below |
 
@@ -93,12 +94,8 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - USB and Ethernet are not supported.
 - CAN needs an outside transceiver chip. Parrot does not acknowledge other nodes' frames or back off when two nodes start together, and at 500 kbit/s the host link must run near its top speed to keep the queue filled.
 - One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
-- The guesser does not recognise remote CAN frames, or 1-Wire at overdrive speed.
+- The guesser does not recognise JTAG, TV remotes, remote CAN frames, or 1-Wire at overdrive speed.
 
 ## Who did what, and AI use
 Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations. Keep this section up to date as the project changes.
 
-## To the Jane Street hardware team
-Hi! If you made it this far down the README, could you slide me some swag? Please speed I need this
-
-Hansika

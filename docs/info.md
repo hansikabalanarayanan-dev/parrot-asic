@@ -65,4 +65,5 @@ Hold reset low, release it, then read address 00 and expect B2. Load a program f
 | 1-Wire | Pull-up resistor on the data wire |
 | CAN | A 3.3 V CAN transceiver |
 | 5 V signals, such as many PS/2 keyboards | Level shifter. The pins are 3.3 V |
+| TV remote | Infrared LED with a transistor to send, 3-pin 38 kHz receiver module to listen |
 | UART, SPI, JTAG, SWD at 3.3 V | Nothing |

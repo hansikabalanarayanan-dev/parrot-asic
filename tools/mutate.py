@@ -34,6 +34,8 @@ BUGS = [  # file, original text, broken text
     ("tools/protocols.py", "        @ out d od ", "        @ out d "),
     ("tools/protocols.py", "  edge: sync half           ;", "  edge: nop                 ;"),
     ("tools/protocols.py", "        jmp txe end\n", "        jmp end\n"),
+    ("tools/protocols.py", "        ldi y 128           ;", "        ldi y 100           ;"),
+    ("tools/protocols.py", "        @ jmp !pin top      ;", "        @ nop               ;"),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]
@@ -49,7 +51,7 @@ def trial(bug):
             r = sh('yowasp-sby --yosys "$(which yowasp-yosys)" --smtbmc "$(which yowasp-yosys-smtbmc)" -f engine.sby prove', d / "formal")
             if "DONE (FAIL" in r.stdout or ("DONE (UNKNOWN" in r.stdout and "Assert failed" in r.stdout): caught.append("proof")
             elif "DONE (PASS" not in r.stdout: raise RuntimeError("proof tool broke, result means nothing:\n" + r.stdout[-800:])
-        r = sh("timeout 900 make", d / "test")
+        r = sh("timeout 900 make FAST=yes", d / "test")
         bad = re.findall(r"\*\* test\.test_(\w+)\s+FAIL", r.stdout)
         if bad: caught.append("tests: " + ", ".join(bad[:3]) + (" ..." if len(bad) > 3 else ""))
         elif "FAIL=0" not in r.stdout: caught.append("tests hang or crash")
