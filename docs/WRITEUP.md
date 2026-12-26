@@ -178,7 +178,7 @@ The `fpga/` folder has the same design files built for a Sipeed Tang Nano 20K, c
 
 Hansika Balanarayanan leads this project and directed the work. Claude, an AI model made by Anthropic, wrote the chip design, assembler, protocol programs, guesser, tests, proofs and this write-up, and ran the simulations.
 
-One AI wrote both the design and its tests, which is exactly the situation where shared mistakes hide. That is why the planted bugs, the proofs and the official gate-level run matter so much here: none of them takes the tests' word for it.
+One AI wrote both the design and its tests, which is exactly the situation where shared mistakes hide. That is why the planted bugs and the proofs matter so much here. The first shows whether the tests notice real faults, and the second doesn't depend on the tests at all. Real hardware is the check still missing.
 
 ## Run it yourself
 
