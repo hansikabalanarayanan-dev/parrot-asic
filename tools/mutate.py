@@ -36,6 +36,9 @@ BUGS = [  # file, original text, broken text
     ("tools/protocols.py", "        jmp txe end\n", "        jmp end\n"),
     ("tools/protocols.py", "        ldi y 128           ;", "        ldi y 100           ;"),
     ("tools/protocols.py", "        @ jmp !pin top      ;", "        @ nop               ;"),
+    ("tools/protocols.py", "        jmp stuff           ;", "        jmp next            ;"),
+    ("tools/protocols.py", "        @ nop\n        @ set dm 1\n        @ set dm z", "        @ set dm 1\n        @ set dm z"),
+    ("tools/protocols.py", "        jmp rest            ; both wires low: end of packet", "        jmp ones            ;"),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]

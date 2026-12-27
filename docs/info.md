@@ -26,6 +26,8 @@ Parrot has two small programmable engines and a passive listener. A host loads p
 
 **CAN:** run `can_tx` on one engine and `can_rx` on the other, through a CAN transceiver. `tools/can_frame.py` builds and checks the frames.
 
+**USB (low speed, host side):** load `usb_tx` on one engine and `usb_rx` on the other, both with a period of 40 at 60 MHz. `tools/usb_packet.py` builds and checks the packets; bytes from `usb_rx` go through `flip()` first. To send an ACK on time, queue 01, 80, D2 before the device's answer ends.
+
 **Reading a recording:** stop listening, write 25, then read 384 bytes from 26. That is 128 entries of level, time high, time low, oldest first. Unused entries come first and read as 0. Reading uses the recording up.
 
 ## Instruction set
@@ -66,4 +68,5 @@ Hold reset low, release it, then read address 00 and expect B2. Load a program f
 | CAN | A 3.3 V CAN transceiver |
 | 5 V signals, such as many PS/2 keyboards | Level shifter. The pins are 3.3 V |
 | TV remote | Infrared LED with a transistor to send, 3-pin 38 kHz receiver module to listen |
+| USB low speed | 15 kOhm from D+ and D- to ground (host side), 3.3 V levels, series resistors |
 | UART, SPI, JTAG, SWD at 3.3 V | Nothing |

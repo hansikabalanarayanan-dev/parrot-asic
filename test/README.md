@@ -4,8 +4,8 @@
 
 ```sh
 pip install -r requirements.txt   # Icarus Verilog is also needed
-make                              # all 27 tests
+make                              # all tests
 make SEED=7                       # the same tests with other random data
 ```
 
-To test the final gates, copy the netlist from the GitHub `gds` run to `gate_level_netlist.v` and run `make -B GATES=yes` with the PDK installed. GitHub does this on every push and takes about 3.5 hours.
+To test the final gates, copy the netlist from the GitHub `gds` run to `gate_level_netlist.v` and run `make -B GATES=yes` with the PDK installed. GitHub does this on every push and takes a few hours.

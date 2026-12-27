@@ -43,6 +43,11 @@ def check(r):
     if k == "nec":                                                                  # sigrok removes the 38 kHz carrier itself
         got = sigrok(r, 1_000_000, "ir_nec" + o + ":polarity=active-high:cd_freq=38000", "ir_nec=addr:cmd:addr-inv:cmd-inv:warnings")
         t = " ".join(got); return all(re.search(rf"\b{n}: 0x{v:02X}\b", t, re.I) for n, v in (("Address", said[0]), ("Command", said[2]))), got
+    if k == "usb":
+        o = f":dp={r['pins']['dp']}:dm={r['pins']['dm']}:signalling=low-speed"
+        got = sigrok(r, 30_000_000, f"usb_signalling{o},usb_packet:signalling=low-speed", "usb_packet")
+        full = [x for x in got if re.match(r"(SETUP|IN|OUT) ADDR|DATA[01] \[|(ACK|NAK)$", x)]
+        return full == said and not any("ERR" in x.upper() or "INVALID" in x.upper() for x in got), full
     if k == "swd": got = sigrok(r, 60_000_000, "swd" + o, "swd"); return any(f"{said:08x}" in x.lower() for x in got) and "OK" in " ".join(got), got
     if k == "onewire":
         got = sigrok(r, 4_000_000, "onewire_link" + o + ",onewire_network", "onewire_network")

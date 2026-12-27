@@ -4,7 +4,7 @@ import json, os, random, sys
 from pathlib import Path
 import cocotb, cocotb.utils
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, SimTimeoutError, Timer, ValueChange, with_timeout
+from cocotb.triggers import ClockCycles, Event, FallingEdge, First, RisingEdge, SimTimeoutError, Timer, ValueChange, with_timeout
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import protocols as P
 from guesser import Capture, guess
@@ -321,6 +321,121 @@ async def test_real_tv_remotes(dut):
         dut._log.info(f"{f['file']}: {codes}")
         assert len(codes) == len(f["sigrok"]) and all(a[:len(b)] == b for a, b in zip(codes, f["sigrok"])), f"sigrok says {f['sigrok']}"
         assert all(a[2] ^ a[3] == 255 for a in codes)
+
+def usb_wire(name, *v):                                  # an independent USB coder: packet -> list of (D+, D-), one per bit
+    def crc(bits, poly, n):                                # long division from the USB specification, not the host tool's code
+        r = [1] * n
+        for b in bits:
+            top = r[0] ^ b; r = r[1:] + [0]
+            if top: r = [x ^ p for x, p in zip(r, poly)]
+        return [1 - x for x in r]
+    le = lambda x, n: [x >> i & 1 for i in range(n)]
+    pid = dict(OUT="1000", IN="1001", SETUP="1011", DATA0="1100", DATA1="1101", ACK="0100", NAK="0101")[name]; pid = [int(x) for x in pid]
+    bits = [0] * 7 + [1] + pid + [1 - x for x in pid]
+    if name in ("OUT", "IN", "SETUP"): f = le(v[0], 7) + le(v[1], 4); bits += f + crc(f, (0, 0, 1, 0, 1), 5)
+    if name.startswith("DATA"): f = sum((le(x, 8) for x in v[0]), []); bits += f + crc(f, (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1), 16)
+    out, k, run = [], 0, 0
+    for b in bits:
+        for x in (b, 0) if run == 5 and b else (b,):       # after six 1s a 0 is stuffed in
+            k ^= 1 - x; out.append((k, 1 - k)); run = run + 1 if x else 0
+    return out + [(0, 0), (0, 0), (0, 1)]
+
+@cocotb.test()
+async def test_usb_low_speed_host(dut):
+    """Set up a USB device: SETUP, read its descriptor, acknowledge, give it an address. The device's clock is 1.2% off.
+    The chip must do NRZI, bit stuffing, end of packet and the reply time by itself; the model checks every bit it sends."""
+    import usb_packet as U
+    dp, dm = rnd.sample(range(8), 2); c = await boot(dut); c.half = 68; bit = 1e9 / 1.5e6
+    c.drive(dp, 0); c.drive(dm, 1)
+    dev = dict(drive=None); seen, gaps = [], []; pins = lambda: (c.bus(dp), c.bus(dm))
+    async def pulls():                                      # the resistors: D+ falls low and D- high when nobody drives
+        while True:
+            for p, rest in ((dp, 0), (dm, 1)):
+                own = int(dut.uio_oe.value) >> p & 1; assert not (own and dev["drive"]), "both ends drive the bus"
+                c.drive(p, dev["drive"][p == dm] if dev["drive"] else None if own else rest)
+            await First(ValueChange(dut.uio_oe), wake.wait()); wake.clear()
+    wake = Event(); cocotb.start_soon(pulls())
+    async def hear(b):                                      # sample mid-bit; an edge near the bit boundary re-centres the clock
+        while pins() != (1, 0): await ValueChange(dut.uio_in)
+        got, start = [], now(); await ns(b / 2)
+        while True:
+            got.append(pins()); assert len(got) < 200, "no end of packet"
+            if got[-3:] == [(0, 0), (0, 0), (0, 1)]: return got, start
+            try: await with_timeout(ValueChange(dut.uio_in), round(.75 * b * 1000), "ps"); await ns(b / 2)
+            except SimTimeoutError: await ns(b / 4)
+    async def say(*pk):
+        for v in usb_wire(*pk): dev["drive"] = v; wake.set(); await ns(bit * 1.012)
+        dev["drive"] = None; wake.set()
+    show = lambda name, *v: f"{name} ADDR {v[0]} EP {v[1]}" if len(v) == 2 else f"{name} [ {''.join(f'{x:02X} ' for x in v[0])}]" if v else name
+    descriptor = [18, 1, 0x10, 1, 0, 0, 0, 8]; address = rnd.randrange(1, 128)
+    async def device():
+        for expect, answer in ((("SETUP", 0, 0), None), (("DATA0", [0x80, 6, 0, 1, 0, 0, 8, 0]), ("ACK",)), (("IN", 0, 0), ("DATA1", descriptor)), (("ACK",), None),
+                               (("OUT", 0, 0), None), (("DATA1", []), ("ACK",)), (("SETUP", 0, 0), None), (("DATA0", [0, 5, address, 0, 0, 0, 0, 0]), ("ACK",)),
+                               (("OUT", address, 2), None), (("DATA0", [0xFF] * 8), ("ACK",)),
+                               (("IN", address, 1), ("DATA0", [0xFF] * 8)), (("ACK",), None), (("IN", address, 1), ("NAK",))):
+            got, start = await hear(bit * 1.012); assert got == usb_wire(*expect), f"wanted {expect}"
+            if expect == ("ACK",): gaps.append((start - t0) / bit + 1)
+            seen.extend(show(*p) for p in (expect, answer) if p); await ns(bit * 3)
+            if answer: await say(*answer); t0 = now()
+    per = round(CLK_HZ / 1.5e6); await c.load(0, P.usb_reset(dp, dm), per, 1 << dp | 1 << dm); await ns(1000); assert pins() == (0, 1)
+    await c.wr(1, 1); await ns(1000); assert pins() == (0, 0); await c.wr(1, 0); await ns(1000); assert pins() == (0, 1)   # reset, then let go
+    d = cocotb.start_soon(device())
+    await c.load(0, P.usb_tx(dp, dm), per, 1 << dp | 1 << dm, dp); await c.load(1, P.usb_rx(dp, dm), per, 0, dm, trap=(dp, None, 0))
+    await c.wr(1, 3); rx = []
+    async def pump(want):                                   # keep reading: the listener also hears what we send ourselves
+        while len(rx) < want:
+            n = (await c.rd(0x1D))[0] & 7
+            if n: rx.extend(U.flip(await c.rd(0x1B, n)))
+    async def send(*packets, reply=0):
+        rx.clear(); total = 0
+        for k, b in enumerate(packets):
+            total += sum(1 for _ in b); i = 0
+            while i < len(b):
+                n = min(4 - ((await c.rd(0x15))[0] >> 4 & 7), len(b) - i)
+                if n: await c.wr(0x13, *b[i:i + n]); i += n
+                if (m := (await c.rd(0x1D))[0] & 7): rx.extend(U.flip(await c.rd(0x1B, m)))
+            await pump(total)
+        return total
+    def answer(n): return U.parse(rx[n:])
+    get, addr = U.data("DATA0", [0x80, 6, 0, 1, 0, 0, 8, 0]), U.data("DATA0", [0, 5, address, 0, 0, 0, 0, 0])
+    async def say_and_hear(packets, n_answer, ack=False):
+        n = await send(*packets)
+        if ack: await c.wr(0x13, 1, *U.handshake("ACK"))    # waits in the chip until the device has finished
+        await pump(n + n_answer + 2 * ack); r = U.parse(rx[n:n + n_answer]); await ns(8 * bit); return r
+    c.mark()
+    assert await say_and_hear([U.token("SETUP", 0, 0), get], 2) == ("ACK", [])
+    assert await say_and_hear([U.token("IN", 0, 0)], 12, True) == ("DATA1", descriptor)
+    assert await say_and_hear([U.token("OUT", 0, 0), U.data("DATA1", [])], 2) == ("ACK", [])
+    assert await say_and_hear([U.token("SETUP", 0, 0), addr], 2) == ("ACK", [])
+    assert await say_and_hear([U.token("OUT", address, 2), U.data("DATA0", [0xFF] * 8)], 2) == ("ACK", [])   # most stuffing possible
+    assert await say_and_hear([U.token("IN", address, 1)], 12, True) == ("DATA0", [0xFF] * 8)
+    assert await say_and_hear([U.token("IN", address, 1)], 2) == ("NAK", [])
+    await d; assert (await c.rd(2))[0] & 0x30 == 0, "late"
+    assert all(2 <= g <= 7.5 for g in gaps), f"ACK must follow within 2 to 7.5 bit times: {gaps}"
+    dut._log.info(f"ACK sent {gaps} bit times after the device's packet"); c.note("usb", dict(dp=dp, dm=dm), seen)
+
+@cocotb.test()
+async def test_real_usb_traffic(dut):
+    """Real low-speed USB at its real speed: a Logitech mouse and a device being set up, recorded by the sigrok project
+    (public domain, see real_usb.json; long pauses shortened). sigrok's packet decoder says what should be heard."""
+    import usb_packet as U
+    files = json.loads((Path(__file__).resolve().parent / "real_usb.json").read_text())
+    def text(b):
+        name, v = U.parse(b) or ("BAD", b)
+        if name in ("IN", "OUT", "SETUP"): return f"{name} ADDR {v[0]} EP {v[1]}"
+        return f"{name} [ {''.join(f'{x:02X} ' for x in v)}]" if name.startswith("DATA") or name == "BAD" else name
+    for f in files:
+        dp, dm = rnd.sample(range(8), 2); c = await boot(dut); c.half = 68; c.drive(dp, 0); c.drive(dm, 1); got, last = [], [0]
+        await c.load(1, P.usb_rx(dp, dm), round(CLK_HZ / 1.5e6), 0, dm, trap=(dp, None, 0)); await c.wr(1, 2); await ns(1000)
+        async def host():
+            while True:
+                n = (await c.rd(0x1D))[0] & 7
+                if n: got.extend(U.flip(await c.rd(0x1B, n)))
+        h = cocotb.start_soon(host())
+        for t, p, m in f["wave"]: await ns(max(t, .1)); c.drive(dp, p); c.drive(dm, m)
+        await ns(20000); h.cancel(); heard = [text(b) for b in U.split(got)]
+        dut._log.info(f"{f['file']}: {len(heard)} packets")
+        assert heard == f["packets"]
 
 @cocotb.test()
 async def test_two_protocols_at_once_and_pin_guard(dut):

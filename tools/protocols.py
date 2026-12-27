@@ -438,3 +438,88 @@ def nec_rx(rx):
         push
         jmp x-- byte
         jmp top""", rx=rx)
+
+def usb_tx(dp, dm):
+    """Low-speed USB host, sending side. tick = 1 bit (1.5 Mbit/s), jpin = dp. Queue 0x80 (the SYNC pattern), then the
+    packet's bytes. Line coding (NRZI), bit stuffing and end-of-packet are done here. A leading 0x01 means: first wait
+    until the device has finished a packet, then send. That is how an ACK goes out on time, whatever the host is doing."""
+    return assemble("""
+   top: pull
+        mov rx tx
+        jmp rx0 reply
+        jmp go
+ reply: jmp pin reply       ; look for both wires low: the end of the device's packet
+        in dm msb
+        jmp rx0 reply
+        sync half           ; still low half a bit later? then it was not just two edges crossing
+        @ jmp pin reply
+        in dm msb
+        jmp rx0 reply
+        wait dm 1 sync
+        @ nop
+        @ nop               ; let the device let go first
+        pull
+    go: set dm 1            ; rest state J, now driven
+        set dp 0
+        sync
+        ldi y 5
+  byte: mov rx tx
+        ldi x 7
+   bit: jmp rx0 one
+ stuff: @ set dp t          ; a 0 swaps the two wires
+        set dm t
+        ldi y 5
+        jmp next
+   one: @ nop               ; a 1 leaves them alone
+        jmp y-- next
+        jmp stuff           ; six 1s in a row: add a 0 so the receiver can keep time
+  next: in dp               ; move on to the next bit
+        jmp x-- bit
+        jmp txe end
+        pull
+        jmp byte
+   end: @ set dp 0          ; both wires low for two bits = end of packet
+        set dm 0
+        @ nop
+        @ set dm 1
+        @ set dm z
+        set dp z
+        jmp top""", dp=dp, dm=dm)
+
+def usb_rx(dp, dm):
+    """Low-speed USB listener. tick = 1 bit, jpin = dm, trap = (dp, None, 0) to label 'edge'. Every change of D+ corrects
+    the bit timer. Undoes NRZI and bit stuffing and knows the end of a packet (both wires low), even when the reply
+    follows two bits later. To test each new bit it shifts from the other end: usb_packet.flip() puts bytes right."""
+    return assemble("""
+  rest: ldi x 7
+        ldi y 6
+  idle: jmp idle            ; the first change of the SYNC pattern starts everything
+  edge: sync half           ; a change is a 0; the next tick lands in the middle of the bit
+        jmp y-- zero
+        @ nop               ; ...unless six 1s came before: then it was only stuffing
+        ldi y 6
+        jmp more
+  zero: ldi y 6
+        @ jmp pin zj
+        in dm msb           ; whichever wire is low gives the 0
+        jmp count
+    zj: in dp msb
+        jmp count
+  more: @ jmp pin oj        ; no change for a whole bit is a 1
+        in dp msb
+        jmp rx0 ones
+        jmp rest            ; both wires low: end of packet
+    oj: in dm msb
+  ones: jmp y-- count
+        jmp rest            ; seven 1s: nobody is talking
+ count: jmp x-- more
+        push
+        ldi x 7
+        jmp more""", dp=dp, dm=dm)
+
+def usb_reset(dp, dm):
+    """Hold both USB wires low. The host stops the engine after at least 10 ms."""
+    return assemble("""
+        set dp 0
+        set dm 0
+        halt""", dp=dp, dm=dm)

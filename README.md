@@ -1,5 +1,7 @@
 # Parrot: a protocol emulator that listens, then talks back
 
+[![gds](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/gds.yaml/badge.svg)](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/gds.yaml) [![test](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/test.yaml/badge.svg)](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/test.yaml) [![docs](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/docs.yaml/badge.svg)](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/docs.yaml)
+
 Entry for the Jane Street protocol emulator ASIC competition (Tiny Tapeout, IHP CMOS5L, 8x4 tiles, 60 MHz).
 
 Connect Parrot to unknown wires. It records them without driving anything, and software on the host works out the protocol by trying to decode the recording in every way it knows. The host then loads a small program and Parrot speaks that protocol.
@@ -8,6 +10,24 @@ Connect Parrot to unknown wires. It records them without driving anything, and s
 
 ![Parrot records two unknown wires, identifies I2C, then loads a program to speak it](docs/img/listen-identify-talk.png)
 
+## In short
+- **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right.
+- **It learned five protocols after its layout was finished**: SWD, 1-Wire, CAN, TV remotes and low-speed USB. `git diff 26b9667 -- src` prints nothing.
+- **Other people's work checks it.** sigrok's decoders read everything it sends, and it reads real recordings of a USB mouse and two infrared remotes.
+- **It has not run on real hardware yet.** Every result here comes from simulation, formal proof or the layout tools.
+
+## For judges
+| To see | Open |
+|---|---|
+| The whole story | [docs/WRITEUP.md](docs/WRITEUP.md) |
+| Instruction set, registers, loading a program | [docs/info.md](docs/info.md) |
+| Every protocol program, with comments | [tools/protocols.py](tools/protocols.py) |
+| The tests | [test/test.py](test/test.py), then `cd test && make` |
+| Known limits | [below](#known-limits) |
+| Who did what, and AI use | [below](#who-did-what-and-ai-use) |
+
+**Try a change without touching the chip:** in `uart_tx` in `tools/protocols.py`, add `@ nop` before the last `jmp top`. The transmitter now sends two stop bits. Run `cd test && make COCOTB_TEST_FILTER=uart_tx`: it assembles the program, loads it over SPI and checks the wire.
+
 ## How it works
 | Part | File | Job |
 |---|---|---|
@@ -15,8 +35,9 @@ Connect Parrot to unknown wires. It records them without driving anything, and s
 | Listener | `src/listener.v` | Records 128 signal changes with exact times, counts edges, filters noise. |
 | Top level | `src/project.v` | Host SPI link, program memory, pin permissions. |
 | Assembler | `tools/parrot_asm.py` | Turns text programs into chip instructions. |
-| Programs | `tools/protocols.py` | UART, SPI (controller and device), I2C (controller and device), PS/2, JTAG, WS2812 LEDs. Added after the layout was finished: SWD, 1-Wire, CAN (send and listen), NEC TV remotes (send and receive). |
+| Programs | `tools/protocols.py` | UART, SPI (controller and device), I2C (controller and device), PS/2, JTAG, WS2812 LEDs. Added after the layout was finished: SWD, 1-Wire, CAN (send and listen), NEC TV remotes (send and receive), low-speed USB (host side and listening). |
 | CAN frames | `tools/can_frame.py` | Host side of CAN: bit stuffing, checksum, frame checks. |
+| USB packets | `tools/usb_packet.py` | Host side of USB: checksums and packet checks. |
 | Guesser | `tools/guesser.py` | Scores every protocol idea by the evidence for it, or answers "unknown". |
 | FPGA prototype | `fpga/`, `host/` | The same chip files on a Tang Nano 20K, driven by a Raspberry Pi Pico. Not yet tried on real hardware. |
 
@@ -26,9 +47,10 @@ There is no UART, SPI or I2C block for the protocol pins. (The host link is a fi
 | Asked for | In Parrot |
 |---|---|
 | UART, SPI and I2C | All three, at common UART speeds, SPI modes 0-3, and I2C at 100 and 400 kHz |
-| New protocols after fabrication | SWD, 1-Wire, CAN and TV remotes were added as programs after the layout was finished |
+| New protocols after fabrication | SWD, 1-Wire, CAN, TV remotes and low-speed USB were added as programs after the layout was finished |
 | Other suggested protocols | JTAG, SWD, PS/2 and CAN |
-| Stretch goals: low-speed USB, 10 Mbit Ethernet | Not supported |
+| Stretch goal: low-speed USB | Yes, as the host. Line coding, bit stuffing, clock recovery, end of packet and the timed ACK run on the chip; checksums on the host computer |
+| Stretch goal: 10 Mbit Ethernet | Not supported |
 | Something new | It identifies an unknown bus, then speaks it |
 | Both roles, or two protocols at once | Controller and device for SPI and I2C; two engines run different protocols together |
 | 8x4 tiles on CMOS5L, official flow and precheck | Pass. 34,619 cells fill 57% of the placement area |
@@ -51,7 +73,7 @@ bit: @ out tx        ; at each tick, send one bit
 ```
 
 ## New protocols without new hardware
-The chip layout was finished first. SWD, 1-Wire, CAN and TV remotes were written afterwards as programs only: no file in `src/` changed.
+The chip layout was finished first. SWD, 1-Wire, CAN, TV remotes and USB were written afterwards as programs only: no file in `src/` changed.
 
 | Protocol | Words of 64 | What the test's outside device checks |
 |---|---|---|
@@ -60,6 +82,7 @@ The chip layout was finished first. SWD, 1-Wire, CAN and TV remotes were written
 | CAN send | 11 | Bit stuffing and checksum at 125 and 500 kbit/s, then acknowledges |
 | CAN listen | 8 | Frames from a node whose clock is 0.4% off; a damaged frame is rejected |
 | TV remote (NEC) | 42 send, 20 receive | 38 kHz carrier within 1%, every light and dark time, "key held" repeats; 18 button presses recorded from two real remotes |
+| USB, low speed | 41 send, 25 receive | A device model with a clock 1.2% off checks every bit through reset, descriptor, address and data; ACK 3.2 bit times after the device. 77 packets recorded from real devices |
 
 The CAN listener shows what traps are for: every edge jumps to one `sync half` instruction, so the bit timer is corrected on every edge.
 
@@ -71,12 +94,12 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 ## Verification
 | Check | How to run | Result |
 |---|---|---|
-| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 30 of 30 pass |
+| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 32 of 32 pass |
 | The 27 of these that use the chip, on its final gates | GitHub `gds` action, `gl_test` job, December 26, 2026 | 27 of 27 pass |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
-| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 32 of 32 caught: 22 in the chip, 10 in the SWD, 1-Wire, CAN and TV remote code |
-| Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 22 of 22 match, 9 protocols |
+| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 35 of 35 caught: 22 in the chip, 13 in the SWD, 1-Wire, CAN, TV remote and USB code |
+| Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 23 of 23 match, 10 protocols |
 | Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
 | Guesser on simulated signals, with decoys | `cd tools && python3 evaluate.py 1000 9091` | see below |
 
@@ -91,10 +114,10 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - Tested in simulation only, never on hardware.
 - Listening cannot tell which SPI data wire is MOSI and which is MISO.
 - Noisy SPI is less reliable at high speed: 97% right above 3 MHz, 99% below (3,000 simulated recordings).
-- USB and Ethernet are not supported.
+- 10 Mbit Ethernet is not supported. USB is low speed only, as the host; checksums are calculated on the host computer.
 - CAN needs an outside transceiver chip. Parrot does not acknowledge other nodes' frames or back off when two nodes start together, and at 500 kbit/s the host link must run near its top speed to keep the queue filled.
 - One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
-- The guesser does not recognise JTAG, TV remotes, remote CAN frames, or 1-Wire at overdrive speed.
+- The guesser does not recognise JTAG, TV remotes, USB, remote CAN frames, or 1-Wire at overdrive speed.
 
 ## Who did what, and AI use
 Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations.
