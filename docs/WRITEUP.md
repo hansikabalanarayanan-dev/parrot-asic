@@ -157,9 +157,17 @@ Buses it was never taught are the other weak spot. In the blind run it correctly
 
 Recordings from a library are still someone else's. So Hansika made our own. She put a small version of the chip's recorder on an Elegoo Uno, a common Arduino copy, wired it to an infrared receiver and pressed buttons 1 to 5 on the kit's remote.
 
+![Hansika's bench setup: a remote, an infrared receiver held in her hand, and an Elegoo Uno connected by three wires](img/bench-setup.jpg)
+
+*The setup on the bench.*
+
+![Schematic: the receiver's VCC, OUT and GND pins go to 5V, A0 and GND on the Uno, which sends its recordings to a computer over USB](img/bench-schematic.png)
+
+*The circuit. The Uno only listens; it never drives the signal wire.*
+
 The guesser was not changed for this. It named every press as NEC infrared, and the numbers it read, 12, 24, 94, 8 and 28, are the published codes for those five buttons. The same recordings, played into the simulated chip, came out the same.
 
-Before the wiring was right, a loose jumper wire had filled eight recordings with electrical noise. Two were too short to use. The guesser called the other six "unknown", which is correct.
+Before the wiring was right, a jumper wire making poor contact had filled eight recordings with electrical noise. Two were too short to use. The guesser called the other six "unknown", which is correct.
 
 This tests the recorder's idea and the guesser on real wires, at one remote and one receiver. It is not a test of the chip: the Uno samples about once per microsecond, and none of Parrot's Verilog runs on it.
 
@@ -242,7 +250,7 @@ The `fpga/` folder has the same design files built for a Sipeed Tang Nano 20K, c
 
 **Claude**, an AI model made by Anthropic, wrote the chip design, assembler, protocol programs, guesser, tests, proofs and this write-up, and ran the simulations.
 
-One AI wrote both the design and its tests, which is exactly the situation where shared mistakes hide. That is why the outside checks matter so much here: recordings and decoders made by other people, planted bugs, and proofs that don't depend on the tests. Real hardware is the check still missing.
+One AI wrote both the design and its tests, which is exactly the situation where shared mistakes hide. That is why the outside checks matter so much here: recordings and decoders made by other people, planted bugs, and proofs that don't depend on the tests. The chip design running on real hardware is the check still missing.
 
 ## Run it yourself
 

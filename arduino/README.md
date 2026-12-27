@@ -22,6 +22,10 @@ The sketch also compiles for the Mega, and in a simulated Uno it recorded serial
 - The Arduino IDE, and Python 3 on the same computer
 
 ## First test: the remote
+![Schematic of the circuit](../docs/img/bench-schematic.png)
+
+![The finished setup](../docs/img/bench-setup.jpg)
+
 1. With the board unplugged, wire the receiver: **G** to GND, **R** to 5V, **Y** (signal) to **A0**. Letters differ between kits, so go by the kit's own infrared lesson. Swapping power and ground can destroy the receiver.
 2. Open `parrot_listener/parrot_listener.ino` in the Arduino IDE, choose your board and port, and press Upload.
 3. Open the Serial Monitor and set it to **115200 baud**. It says `# listening on A0-A5 ...`.
