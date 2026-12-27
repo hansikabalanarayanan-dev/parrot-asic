@@ -23,6 +23,7 @@ Connect Parrot to unknown wires. It records them without driving anything, and s
 | Instruction set, registers, loading a program | [docs/info.md](docs/info.md) |
 | Every protocol program, with comments | [tools/protocols.py](tools/protocols.py) |
 | The tests | [test/test.py](test/test.py), then `cd test && make` |
+| Try the listening half on an Arduino | [arduino/README.md](arduino/README.md) |
 | Known limits | [below](#known-limits) |
 | Who did what, and AI use | [below](#who-did-what-and-ai-use) |
 

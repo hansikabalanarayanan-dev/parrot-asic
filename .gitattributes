@@ -6,3 +6,4 @@ fpga/*.fs linguist-generated=true -linguist-detectable
 Makefile -linguist-detectable
 Dockerfile -linguist-detectable
 *.sh -linguist-detectable
+*.ino -linguist-detectable
