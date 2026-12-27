@@ -97,5 +97,5 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - The guesser does not recognise JTAG, TV remotes, remote CAN frames, or 1-Wire at overdrive speed.
 
 ## Who did what, and AI use
-Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations. Keep this section up to date as the project changes.
+Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations.
 
