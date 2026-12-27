@@ -1,0 +1,2 @@
+# parrot.fs is a generated FPGA bitstream (Gowin format), not F# source code
+fpga/*.fs linguist-generated=true -linguist-detectable
