@@ -15,7 +15,7 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **Five of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 23 of Parrot's transmissions exactly as sent, in ten protocols.
-- **All 32 tests pass**, on the design and again on the chip's final gates. Formal proofs cover every possible program.
+- **All 33 tests pass.** The 32 written before the newest one also passed on the chip's final gates. Formal proofs cover every possible program.
 - **It has not run on real hardware yet.** An FPGA version is built and passes in simulation.
 
 ## How it works
@@ -133,7 +133,9 @@ The guesser treats this as a question of evidence. Every protocol it knows is a 
 - **An answer needs at least 10 bits.** If the checks were independent, luck would get there less than once in 1,000 tries.
 - **Below that, it says "unknown".** A wrong answer costs more time than no answer.
 
-It runs on the host, so it can keep learning after the chip is made. CAN, 1-Wire and SWD were added that way.
+It runs on the host, so it can keep learning after the chip is made. CAN, 1-Wire and SWD were added that way, and later USB and TV remotes.
+
+USB is the clearest case. Given two unknown wires, the guesser finds which is D+, takes the packets apart and checks their checksums. It named all 13 usable recordings of real low-speed devices, and 8 of 10 real TV remotes. We had those recordings while writing it, so this is not a blind result. Full-speed USB is too fast for Parrot to time, and it stays "unknown".
 
 ### The exam we didn't write
 
@@ -143,13 +145,13 @@ So we gave it a harder exam. The [sigrok project](https://sigrok.org) keeps a pu
 
 The library was split in two by device. The guesser could be improved with one half only. The rules and the finished guesser were [published](https://github.com/hansikabalanarayanan-dev/parrot-asic/commit/2a08efb) before the other half was run, once.
 
-![Exam results on real devices. Old guesser: 63 right, 56 unknown, 20 wrong. New guesser: 87, 37, 15. After fixing bugs: 93, 35, 11. Learning half: 348, 20, 1](img/real-devices.png)
+![Exam results on real devices. Old guesser: 63 right, 56 unknown, 20 wrong. New guesser: 87, 37, 15. After fixing bugs: 93, 35, 11. Learning half: 348, 18, 3](img/real-devices.png)
 
 *Recordings of buses the guesser has been taught. The third row came after we studied the exam's mistakes, so it is no longer a blind result.*
 
 **63% is far below our simulator's score, and it is the number to trust.** Many of the misses have a clear cause. Eight recordings are CAN FD, a newer format it was never taught. Eight are stage lights sending one value over and over, which looks like a plain square wave. Eight were 1-Wire devices, and those were a real bug: the guesser only knew 1-Wire if the recording began at a reset pulse. It now gets 11 of 11.
 
-Buses it was never taught are the other weak spot. In the blind run it correctly said "unknown" to 43 of 73 and gave the rest a wrong name. After the fixes it is 50 of 73.
+Buses it was never taught are the other weak spot. In the blind run it correctly said "unknown" to 43 of 73 and gave the rest a wrong name. After the fixes, and with USB moved to the buses it knows, it is 40 of 60.
 
 ### What real devices taught it
 
@@ -177,8 +179,8 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 
 | Check | What it catches | Result |
 |---|---|---|
-| 32 tests with separate device models | Wrong behavior at the pins | All pass |
-| The same 32 tests on the final gates | Errors added by synthesis and layout | All pass |
+| 33 tests with separate device models | Wrong behavior at the pins | All pass |
+| The first 32 of them on the final gates | Errors added by synthesis and layout | All pass |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 23 of 23 match |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
@@ -217,7 +219,7 @@ The `fpga/` folder has the same design files built for a Sipeed Tang Nano 20K, c
 ## What it can't do
 
 - On a real bus of a kind it was never taught, the guesser may still give a wrong name instead of "unknown".
-- The guesser can't identify JTAG, TV remotes or USB, although Parrot can speak all three.
+- The guesser can't identify JTAG, although Parrot can speak it. Full-speed USB is too fast for both.
 - 10 Mbit Ethernet is not supported. It leaves 3 clocks for each half bit, too few for a program on this engine.
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.

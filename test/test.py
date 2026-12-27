@@ -415,6 +415,25 @@ async def test_usb_low_speed_host(dut):
     dut._log.info(f"ACK sent {gaps} bit times after the device's packet"); c.note("usb", dict(dp=dp, dm=dm), seen)
 
 @cocotb.test()
+async def test_identify_usb_and_remote(dut):
+    """The chip records a real mouse and a real TV remote on unknown wires; the guesser names protocol and wires and reads them.
+    The remote is played ten times faster, which is the same as running the chip ten times slower, as the host would."""
+    from guesser import Capture
+    here = Path(__file__).resolve().parent; dp, dm, ir = rnd.sample(range(8), 3)
+    f = json.loads((here / "real_usb.json").read_text())[1]; c = await boot(dut); c.drive(dp, 0); c.drive(dm, 1); await ns(500)
+    async def mouse():
+        for t, p, m in f["wave"][:140]: await ns(max(t, .1)); c.drive(dp, p); c.drive(dm, m)
+    g = guess(await c.listen(mouse)); dut._log.info(f"unknown wires -> {g}")
+    assert [x["protocol"] for x in g] == ["usb"] and g[0]["pins"] == dict(dp=dp, dm=dm) and g[0]["data"][0][0] == "IN"
+    assert abs(g[0]["period"] - CLK_HZ / 1.5e6) < 1
+    f = json.loads((here / "real_remotes.json").read_text())[1]; c = await boot(dut); c.drive(ir, 1); await ns(500)
+    async def remote():
+        v = 1
+        for t in f["us"][:80]: v = 1 - v; c.drive(ir, v); await ns(t * 100)
+    r = await c.listen(remote); g = guess(Capture(r.level0, r.log, CLK_HZ // 10)); dut._log.info(f"unknown wire -> {g}")
+    assert [x["protocol"] for x in g] == ["nec"] and g[0]["pins"] == dict(ir=ir) and g[0]["data"][0][:len(f["sigrok"][0])] == f["sigrok"][0]
+
+@cocotb.test()
 async def test_real_usb_traffic(dut):
     """Real low-speed USB at its real speed: a Logitech mouse and a device being set up, recorded by the sigrok project
     (public domain, see real_usb.json; long pauses shortened). sigrok's packet decoder says what should be heard."""

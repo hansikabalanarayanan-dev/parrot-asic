@@ -10,7 +10,7 @@ from bisect import bisect
 from itertools import permutations
 from math import log2
 from statistics import median
-import can_frame
+import can_frame, usb_packet
 
 BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]
 MIN_BITS, PENALTY, GAP = 10, 6, 0xFFFF
@@ -365,11 +365,57 @@ def _swd(c, clk, dio):
         ok = [t for t, hi in side if hi == edge]; ev += _steady(c, clk, ok) * len(ok) - 2 * (len(side) - len(ok))
     yield _result("swd", ev - PENALTY * bad - 2, dict(clk=clk, dio=dio), half_period=round(median(w for w, _ in c.pulses(clk))), data=out)
 
+def try_usb(c, dp, dm):
+    """Low-speed USB: two wires that swap together, both low at the end of a packet. SYNC pattern, packet type and
+    checksums do the work. (Full speed is 5 clocks per bit at 60 MHz: too fast to time this way.)"""
+    T = c.hz / 1.5e6
+    if T < 20 or min(len(c.edges[dp]), len(c.edges[dm])) < 12: return
+    ev, runs = sorted([(t, 1, v) for t, v in c.edges[dp]] + [(t, 0, v) for t, v in c.edges[dm]]), []
+    now = [c.start(dm), c.start(dp)]; t0 = 0
+    for t, w, v in ev:                                      # -> (D+ and D-, how long); the two never switch at quite the same time
+        if t - t0 > .3 * T: runs.append((now[1], now[0], t - t0)); t0 = t
+        now[w] = v
+    good, bad, bits, packets, busy = 0, 0, [], [], False
+    for (p, m, w), before in zip(runs, [(0, 1, 0)] + runs):
+        n = round(w / T)
+        if (p, m) == (0, 0):                                # end of packet
+            if busy:
+                out, ones = [], 0
+                for b in bits:                              # drop the 0 that follows six 1s
+                    if ones == 6: ones = 0; continue
+                    out.append(b); ones = ones + 1 if b else 0
+                r = usb_packet.parse([sum(b << k for k, b in enumerate(out[i:i + 8])) for i in range(0, len(out) - 7, 8)]) if len(out) % 8 == 0 else None
+                if r: packets.append(r); good += 12 + (5 if r[0] in ("IN", "OUT", "SETUP") else 16 if r[0].startswith("DATA") else 0)
+                else: bad += 1
+            busy, bits = False, []
+        elif p == m: bad += 1; busy = False                 # both high never happens
+        elif not busy: busy, bits = (p, m) == (1, 0) and before[:2] == (0, 1), [0] + [1] * (n - 1)      # leaves the rest state
+        elif n > 7: busy = False                            # caught in the middle, or not USB
+        else: bits += [0] + [1] * (n - 1)
+    if packets: yield _result("usb", good - PENALTY * bad, dict(dp=dp, dm=dm), speed="low", period=round(T), data=packets)
+
+def try_nec(c, p):
+    """TV remote (NEC), as a 3-pin infrared receiver delivers it. Its long start flash only fits the timer with a slower clock."""
+    if not c.start(p): return
+    u = c.hz * 562.5e-6; pl = c.pulses(p); near = lambda x, n, tol=.3: abs(x / u - n) < max(tol, .12 * n); ev, bad, codes, i = 0., 0, [], 0
+    if 16 * u >= GAP: return
+    while i + 2 < len(pl):
+        if pl[i][1] or not near(pl[i][0], 16): bad += not pl[i][1]; i += 1; continue
+        if near(pl[i + 1][0], 4): ev += 6; i += 3; continue                     # key held
+        if not near(pl[i + 1][0], 8): bad += 1; i += 2; continue
+        body = pl[i + 2:i + 2 + 64]; ok = len(body) == 64 and all(near(x, 1) for x, v in body if not v) and all(near(x, 1) or near(x, 3) for x, v in body if v)
+        if len(body) < 64 and c.full: break
+        by = [sum(int(near(x, 3)) << k for k, (x, _) in enumerate(body[2 * j * 8 + 1:2 * j * 8 + 17:2])) for j in range(4)] if ok else None
+        if ok and by[2] ^ by[3] == 255: ev += 6 + 8 + .7 * 64; codes.append(by)
+        else: bad += 1
+        i += 67
+    if codes: yield _result("nec", ev - PENALTY * bad, dict(ir=p), data=codes)
+
 def hypotheses(c, pins):
     for p in pins:
-        for f in (try_uart, try_ws2812, try_pwm, try_can, try_onewire): yield from f(c, p)
+        for f in (try_uart, try_ws2812, try_pwm, try_can, try_onewire, try_nec): yield from f(c, p)
     for a, b in permutations(pins, 2):
-        yield from try_i2c(c, a, b); yield from try_ps2(c, a, b)
+        yield from try_i2c(c, a, b); yield from try_ps2(c, a, b); yield from try_usb(c, a, b)
         if len(c.edges[a]) >= 24: yield from try_swd(c, a, b)
         if len(c.edges[a]) >= 16:
             yield from try_spi(c, a, [b])

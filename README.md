@@ -11,7 +11,7 @@ Connect Parrot to unknown wires. It records them without driving anything, and s
 ![Parrot records two unknown wires, identifies I2C, then loads a program to speak it](docs/img/listen-identify-talk.png)
 
 ## In short
-- **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right.
+- **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right. Later it learned USB: it names all 13 usable recordings of real low-speed devices, and finds D+ and D-.
 - **It learned five protocols after its layout was finished**: SWD, 1-Wire, CAN, TV remotes and low-speed USB. `git diff 26b9667 -- src` prints nothing.
 - **Other people's work checks it.** sigrok's decoders read everything it sends, and it reads real recordings of a USB mouse and two infrared remotes.
 - **It has not run on real hardware yet.** Every result here comes from simulation, formal proof or the layout tools.
@@ -94,8 +94,8 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 ## Verification
 | Check | How to run | Result |
 |---|---|---|
-| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 32 of 32 pass |
-| The same tests on the chip's final gates | GitHub `gds` action, `gl_test` job, December 27, 2026 | 32 of 32 pass |
+| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 33 of 33 pass |
+| The first 32 of them on the chip's final gates | GitHub `gds` action, `gl_test` job, December 27, 2026 | 32 of 32 pass |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
 | Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 35 of 35 caught: 22 in the chip, 13 in the SWD, 1-Wire, CAN, TV remote and USB code |
@@ -103,21 +103,21 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
 | Guesser on simulated signals, with decoys | `cd tools && python3 evaluate.py 1000 9091` | see below |
 
-**Real devices.** The sigrok project's public recordings were split in half by device. Rules and guesser were committed (2a08efb) before the exam half was run once. On buses it had been taught, the guesser named 87 of 139 correctly (63%), said "unknown" to 37 and was wrong on 15. The guesser from before this study got 63 right (45%). On buses it was never taught, it correctly said "unknown" to 43 of 73. After fixing the bugs the exam found, which means it is no longer a blind test, the numbers are 93 of 139 and 50 of 73. On the half used for learning it gets 348 of 369.
+**Real devices.** The sigrok project's public recordings were split in half by device. Rules and guesser were committed (2a08efb) before the exam half was run once. On buses it had been taught, the guesser named 87 of 139 correctly (63%), said "unknown" to 37 and was wrong on 15. The guesser from before this study got 63 right (45%). On buses it was never taught, it correctly said "unknown" to 43 of 73. After fixing the bugs the exam found, which means it is no longer a blind test, the numbers are 93 of 139 and 40 of 60. Low-speed USB (13 of 13) and TV remotes (8 of 10) were taught last, with these recordings in view, and are scored apart. On the half used for learning it gets 348 of 369.
 
 **Simulated signals**, 1,000 per type (a seed not used while tuning), 4% jitter, noise spikes, filter on: UART, I2C, WS2812, PS/2, CAN and 1-Wire 100%, SPI without select 99.3%, SPI 97.8%, PWM 94.8%, SWD 88.3%. Signals it was never taught were called "unknown" 98.2-100% of the time. This simulator was written with the guesser, which is why it scores so much higher than real devices do.
 
 Bug planting found gaps in the tests (jump conditions, full buffers, one pin guard, the noise filter, illegal CAN bit patterns). New tests now cover them.
 
 ## Known limits
-- On a real bus of a kind it was never taught, the guesser may give a wrong name instead of "unknown" (23 of 73 recordings).
+- On a real bus of a kind it was never taught, the guesser may give a wrong name instead of "unknown" (20 of 60 recordings).
 - Tested in simulation only, never on hardware.
 - Listening cannot tell which SPI data wire is MOSI and which is MISO.
 - Noisy SPI is less reliable at high speed: 97% right above 3 MHz, 99% below (3,000 simulated recordings).
 - 10 Mbit Ethernet is not supported. USB is low speed only, as the host; checksums are calculated on the host computer.
 - CAN needs an outside transceiver chip. Parrot does not acknowledge other nodes' frames or back off when two nodes start together, and at 500 kbit/s the host link must run near its top speed to keep the queue filled.
 - One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
-- The guesser does not recognise JTAG, TV remotes, USB, remote CAN frames, or 1-Wire at overdrive speed.
+- The guesser does not recognise JTAG, full-speed USB, remote CAN frames, or 1-Wire at overdrive speed.
 
 ## Who did what, and AI use
 Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations.

@@ -21,10 +21,12 @@ import numpy as np
 from guesser import Capture, investigate
 HZ = 60_000_000
 TAUGHT = ("uart", "i2c", "spi", "ps2", "can", "onewire", "swd", "pwm", "ws2812")
+LATER = ("usb", "nec")                                      # taught after the exam, with these recordings in view: scored apart, never a blind result
 # folder prefix -> what is on the wires; the longest match counts
 LABELS = {**{k: k for k in TAUGHT}, "avr_isp": "spi", "dmx512": "uart", "arm_trace": "uart", "lens_mounts": "uart", "usb/hid/serial": "uart",
           "rfid/em4100/rdm630": "uart", "rfid/em4102/rdm630": "uart", "rfid/fk4100/rdm630": "uart", "led/ws281": "ws2812", "led/ws2801": "spi",
           "led/5050rgbset_led_strip": "relative", "display/ssd1306/ssd1306-i2c": "i2c", "display/ssd1306/ssd1306-spi": "spi", "display/st7735": "spi", "sdcard/spi_mode": "spi", "nfc/st25r39xx": "spi",
+          "ir/nec": "nec", "usb/hid/mouse/logitech_rx250": "usb", "usb/hid/keyboard_mouse_combo": "usb", "usb/setup/usb_reset_and_setup_lowspeed": "usb",
           "misc/1mhz_clock": "pwm", "misc/square_wave": "pwm"}
 # clock + data buses that are close relatives of SPI or I2C: calling them that is neither clearly right nor clearly wrong
 for k in ("mdio microwire dac mouse_sensors caliper sle44xx avr_pdi i2s tdm_audio aud vfd led/hub75 display xy2-100 signature sht7x "
@@ -89,7 +91,7 @@ def run(root, which, verbose=False):
         except (KeyError, ValueError, zipfile.BadZipFile): table[want]["skipped"] += 1; continue    # no logic data inside
         if not r.ok: table[want]["skipped"] += 1; continue
         g = investigate(r.record, (1 << len(r.pins)) - 1); said = {x["protocol"] for x in g}; named = said - {"unknown", "pwm"}
-        if want in TAUGHT: res = "right" if want in said else "wrong" if named else "unknown"
+        if want in TAUGHT + LATER: res = "right" if want in said else "wrong" if named else "unknown"
         else: res = "wrong" if named else "unknown"
         table[want][res] += 1
         if verbose: print(res, want, rel, [(x["protocol"], x["bits"], x["pins"]) for x in g], [r.names.get(b, "?") for b in r.pins], f"{r.rate/1e6:g} MHz")
@@ -104,6 +106,9 @@ if __name__ == "__main__":
         if n: print(f"  {k:9s} right {c['right']:3d} of {n:<3d}  unknown {c['unknown']:3d}  wrong {c['wrong']:3d}")
     n = tot["right"] + tot["wrong"] + tot["unknown"]
     print(f"buses it knows: right {tot['right']} of {n} ({100*tot['right']/n:.1f}%), unknown {tot['unknown']}, wrong {tot['wrong']}")
+    for k in LATER:
+        c = t[k]; n = c["right"] + c["wrong"] + c["unknown"]
+        if n: print(f"taught later, {k}: right {c['right']} of {n}, unknown {c['unknown']}, wrong {c['wrong']}")
     c = t["stranger"]; n = c["wrong"] + c["unknown"]
     print(f"buses it was never taught: correctly 'unknown' {c['unknown']} of {n} ({100*c['unknown']/n:.1f}%)")
     c = t["relative"]; print(f"relatives of SPI and I2C (not scored): {c['wrong']} given a name, {c['unknown']} unknown"); print("skipped:", sum(c["skipped"] for c in t.values()))

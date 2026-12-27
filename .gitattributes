@@ -1,2 +1,8 @@
-# parrot.fs is a generated FPGA bitstream (Gowin format), not F# source code
+# What GitHub's language bar counts: the chip design itself.
+# parrot.fs is a generated FPGA bitstream (Gowin format), not F# source code.
 fpga/*.fs linguist-generated=true -linguist-detectable
+# Host tools, tests and build scripts are supporting code (Python, as in the Tiny Tapeout template).
+*.py -linguist-detectable
+Makefile -linguist-detectable
+Dockerfile -linguist-detectable
+*.sh -linguist-detectable
