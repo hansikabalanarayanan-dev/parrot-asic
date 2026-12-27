@@ -395,21 +395,23 @@ def try_usb(c, dp, dm):
     if packets: yield _result("usb", good - PENALTY * bad, dict(dp=dp, dm=dm), speed="low", period=round(T), data=packets)
 
 def try_nec(c, p):
-    """TV remote (NEC), as a 3-pin infrared receiver delivers it. Its long start flash only fits the timer with a slower clock."""
+    """TV remote (NEC, or Samsung's version of it), as a 3-pin infrared receiver delivers it. NEC's long start flash only
+    fits the timer with a slower clock. Samsung's is half as long, and its address byte is sent twice."""
     if not c.start(p): return
-    u = c.hz * 562.5e-6; pl = c.pulses(p); near = lambda x, n, tol=.3: abs(x / u - n) < max(tol, .12 * n); ev, bad, codes, i = 0., 0, [], 0
+    u = c.hz * 562.5e-6; pl = c.pulses(p); near = lambda x, n, tol=.3: abs(x / u - n) < max(tol, .12 * n); ev, bad, codes, i, kind = 0., 0, [], 0, None
     if 16 * u >= GAP: return
     while i + 2 < len(pl):
-        if pl[i][1] or not near(pl[i][0], 16): bad += not pl[i][1]; i += 1; continue
-        if near(pl[i + 1][0], 4): ev += 6; i += 3; continue                     # key held
+        if pl[i][1] or not (near(pl[i][0], 16) or near(pl[i][0], 8)): bad += not pl[i][1]; i += 1; continue
+        this = "nec" if near(pl[i][0], 16) else "samsung"
+        if this == "nec" and near(pl[i + 1][0], 4): ev += 6; i += 3; continue                     # key held
         if not near(pl[i + 1][0], 8): bad += 1; i += 2; continue
         body = pl[i + 2:i + 2 + 64]; ok = len(body) == 64 and all(near(x, 1) for x, v in body if not v) and all(near(x, 1) or near(x, 3) for x, v in body if v)
         if len(body) < 64 and c.full: break
         by = [sum(int(near(x, 3)) << k for k, (x, _) in enumerate(body[2 * j * 8 + 1:2 * j * 8 + 17:2])) for j in range(4)] if ok else None
-        if ok and by[2] ^ by[3] == 255: ev += 6 + 8 + .7 * 64; codes.append(by)
+        if ok and by[2] ^ by[3] == 255 and (this == "nec" or by[0] == by[1]) and kind in (None, this): kind = this; ev += 6 + 8 + .7 * 64; codes.append(by)
         else: bad += 1
         i += 67
-    if codes: yield _result("nec", ev - PENALTY * bad, dict(ir=p), data=codes)
+    if codes: yield _result(kind, ev - PENALTY * bad, dict(ir=p), data=codes)
 
 def hypotheses(c, pins):
     for p in pins:

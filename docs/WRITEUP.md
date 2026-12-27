@@ -16,7 +16,7 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 23 of Parrot's transmissions exactly as sent, in ten protocols.
 - **All 33 tests pass.** The 32 written before the newest one also passed on the chip's final gates. Formal proofs cover every possible program.
-- **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
+- **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
 ## How it works
 
@@ -101,12 +101,12 @@ Two CAN nodes never have exactly the same clock. Here the trap is set to fire on
 | **SWD** | 24 | Reads an ARM debug port's ID at 1 and 3.75 MHz |
 | **1-Wire** | 29 | Finds a device and reads its serial number, checksum included |
 | **CAN** | 11 send, 8 receive | 125 and 500 kbit/s, damaged frames rejected |
-| **TV remote (NEC)** | 42 send, 20 receive | 38 kHz light, "key held" repeats, 23 button presses from three real remotes |
+| **TV remote (NEC)** | 42 send, 20 receive | 38 kHz light, "key held" repeats, 27 button presses from four real remotes |
 | **USB, low speed** | 41 send, 25 receive | Reads a device's descriptor and gives it an address; 77 real packets from a mouse and a device being set up |
 
 The five in bold are the real test of flexibility. They were written after the first official layout had passed, and no file in `src/` changed.
 
-The TV remote shows how far a program can stretch. Remotes flash their light 38,000 times a second and hide the data in the length of the pauses. One engine makes both the flashing and the pauses, on one pin. For the receiver, we played recordings of three real remotes into the simulated chip: a television's, a ceiling light's and the one from our own bench. It read all 23 button presses.
+The TV remote shows how far a program can stretch. Remotes flash their light 38,000 times a second and hide the data in the length of the pauses. One engine makes both the flashing and the pauses, on one pin. For the receiver, we played recordings of four real remotes into the simulated chip: a television's, a ceiling light's and two from our own bench. It read all 27 button presses.
 
 ### USB, without a USB block
 
@@ -167,9 +167,13 @@ Recordings from a library are still someone else's. So Hansika made our own. She
 
 The guesser was not changed for this. It named every press as NEC infrared, and the numbers it read, 12, 24, 94, 8 and 28, are the published codes for those five buttons. The same recordings, played into the simulated chip, came out the same.
 
+**Then a second remote fooled it.** Hansika recorded four presses of a Fire TV Stick remote. The guesser was confident, and wrong: it said UART. Decoding the pulses by hand showed Samsung's version of the NEC code, with a start flash half as long and the address sent twice. The four codes match [a public list](https://github.com/flipperdevices/flipperzero-firmware/blob/dev/applications/main/infrared/resources/infrared/assets/tv.ir) as volume down, volume up, mute and power.
+
+The guesser now knows this code too, and its answers on the whole sigrok library did not change. The chip needed nothing. Its remote program, exactly as it was, read all four presses in simulation.
+
 Before the wiring was right, a jumper wire making poor contact had filled eight recordings with electrical noise. Two were too short to use. The guesser called the other six "unknown", which is correct.
 
-This tests the recorder's idea and the guesser on real wires, at one remote and one receiver. It is not a test of the chip: the Uno samples about once per microsecond, and none of Parrot's Verilog runs on it.
+This tests the recorder's idea and the guesser on real wires, with two remotes and one receiver. It is not a test of the chip: the Uno samples about once per microsecond, and none of Parrot's Verilog runs on it.
 
 ### What real devices taught it
 
