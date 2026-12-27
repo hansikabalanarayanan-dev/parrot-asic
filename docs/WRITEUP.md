@@ -16,7 +16,7 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 23 of Parrot's transmissions exactly as sent, in ten protocols.
 - **All 33 tests pass.** The 32 written before the newest one also passed on the chip's final gates. Formal proofs cover every possible program.
-- **It has not run on real hardware yet.** An FPGA version is built and passes in simulation.
+- **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
 ## How it works
 
@@ -101,12 +101,12 @@ Two CAN nodes never have exactly the same clock. Here the trap is set to fire on
 | **SWD** | 24 | Reads an ARM debug port's ID at 1 and 3.75 MHz |
 | **1-Wire** | 29 | Finds a device and reads its serial number, checksum included |
 | **CAN** | 11 send, 8 receive | 125 and 500 kbit/s, damaged frames rejected |
-| **TV remote (NEC)** | 42 send, 20 receive | 38 kHz light, "key held" repeats, 18 button presses from two real remotes |
+| **TV remote (NEC)** | 42 send, 20 receive | 38 kHz light, "key held" repeats, 23 button presses from three real remotes |
 | **USB, low speed** | 41 send, 25 receive | Reads a device's descriptor and gives it an address; 77 real packets from a mouse and a device being set up |
 
 The five in bold are the real test of flexibility. They were written after the first official layout had passed, and no file in `src/` changed.
 
-The TV remote shows how far a program can stretch. Remotes flash their light 38,000 times a second and hide the data in the length of the pauses. One engine makes both the flashing and the pauses, on one pin. For the receiver, we played recordings of two real remotes, a television's and a ceiling light's, into the simulated chip. It read all 18 button presses.
+The TV remote shows how far a program can stretch. Remotes flash their light 38,000 times a second and hide the data in the length of the pauses. One engine makes both the flashing and the pauses, on one pin. For the receiver, we played recordings of three real remotes into the simulated chip: a television's, a ceiling light's and the one from our own bench. It read all 23 button presses.
 
 ### USB, without a USB block
 
@@ -152,6 +152,16 @@ The library was split in two by device. The guesser could be improved with one h
 **63% is far below our simulator's score, and it is the number to trust.** Many of the misses have a clear cause. Eight recordings are CAN FD, a newer format it was never taught. Eight are stage lights sending one value over and over, which looks like a plain square wave. Eight were 1-Wire devices, and those were a real bug: the guesser only knew 1-Wire if the recording began at a reset pulse. It now gets 11 of 11.
 
 Buses it was never taught are the other weak spot. In the blind run it correctly said "unknown" to 43 of 73 and gave the rest a wrong name. After the fixes, and with USB moved to the buses it knows, it is 40 of 60.
+
+### On our own bench
+
+Recordings from a library are still someone else's. So Hansika made our own. She put a small version of the chip's recorder on an Elegoo Uno, a common Arduino copy, wired it to an infrared receiver and pressed buttons 1 to 5 on the kit's remote.
+
+The guesser was not changed for this. It named every press as NEC infrared, and the numbers it read, 12, 24, 94, 8 and 28, are the published codes for those five buttons. The same recordings, played into the simulated chip, came out the same.
+
+Before the wiring was right, a loose jumper wire had filled eight recordings with electrical noise. Two were too short to use. The guesser called the other six "unknown", which is correct.
+
+This tests the recorder's idea and the guesser on real wires, at one remote and one receiver. It is not a test of the chip: the Uno samples about once per microsecond, and none of Parrot's Verilog runs on it.
 
 ### What real devices taught it
 
@@ -228,7 +238,7 @@ The `fpga/` folder has the same design files built for a Sipeed Tang Nano 20K, c
 
 ## Who did what
 
-**Hansika Balanarayanan** leads the project. She chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the chip to be something a person could see and build, which led to the FPGA prototype. She also asked for the design to be measured against the other public entries. That review is what led to the exam on real devices and the outside decoders.
+**Hansika Balanarayanan** leads the project. She chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She built the Elegoo bench test, tracked down its wiring faults and made the recordings. She asked for the chip to be something a person could see and build, which led to the FPGA prototype. She also asked for the design to be measured against the other public entries. That review is what led to the exam on real devices and the outside decoders.
 
 **Claude**, an AI model made by Anthropic, wrote the chip design, assembler, protocol programs, guesser, tests, proofs and this write-up, and ran the simulations.
 

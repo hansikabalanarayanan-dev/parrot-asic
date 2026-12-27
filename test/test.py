@@ -305,7 +305,8 @@ async def test_tv_remote(dut):
 
 @cocotb.test()
 async def test_real_tv_remotes(dut):
-    """Real button presses, recorded by the sigrok project (public domain, see real_remotes.json) and played 100 times faster.
+    """Real button presses, played 100 times faster: two remotes recorded by the sigrok project (public domain) and one
+    recorded on an Elegoo Uno by Hansika Balanarayanan, for which the published codes of buttons 1 to 5 are the expected answer.
     sigrok's own reading is the expected answer. It gives up after two bytes of the ceiling light's longer addresses,
     so there the code's built-in check (last byte = opposite of the third) covers the rest."""
     files = json.loads((Path(__file__).resolve().parent / "real_remotes.json").read_text())

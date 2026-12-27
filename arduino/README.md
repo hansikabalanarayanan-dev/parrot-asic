@@ -4,7 +4,17 @@ This is a real-hardware test of Parrot's first half: record unknown wires, then 
 
 It is not the chip. It samples about once per microsecond instead of 60 times, it can't talk back, and none of the chip's Verilog runs on it.
 
-**Status:** the sketch compiles for the Uno and the Mega. In a simulated Uno it recorded two TV-style remotes, serial text and I2C, and the guesser named them all. It has not been tried on a real board yet.
+## Results on a real board
+Elegoo Uno R3, December 27, 2026, recorded by Hansika Balanarayanan. The guesser was last changed (commit 3350772) before these recordings were made.
+
+| Recording | What was on the wire | Guesser's answer |
+|---|---|---|
+| [remote_buttons_1_to_5.txt](recordings/remote_buttons_1_to_5.txt) | Kit remote, buttons 1 to 5 | NEC infrared, 5 of 5. Codes 12, 24, 94, 8 and 28: the published codes for those buttons |
+| [loose_wire.txt](recordings/loose_wire.txt) | A loose jumper wire, no signal | "unknown", 6 of 6. Two more recordings were too short to use |
+
+Try it: `python3 arduino/guess_capture.py arduino/recordings/remote_buttons_1_to_5.txt`
+
+The sketch also compiles for the Mega, and in a simulated Uno it recorded serial text and I2C correctly. Those two have not been tried on a real board.
 
 ## You need
 - An Uno R3, Nano or Mega (Arduino, Elegoo or another copy)

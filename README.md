@@ -13,8 +13,9 @@ Connect Parrot to unknown wires. It records them without driving anything, and s
 ## In short
 - **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right. Later it learned USB: it names all 13 usable recordings of real low-speed devices, and finds D+ and D-.
 - **It learned five protocols after its layout was finished**: SWD, 1-Wire, CAN, TV remotes and low-speed USB. `git diff 26b9667 -- src` prints nothing.
-- **Other people's work checks it.** sigrok's decoders read everything it sends, and it reads real recordings of a USB mouse and two infrared remotes.
-- **It has not run on real hardware yet.** Every result here comes from simulation, formal proof or the layout tools.
+- **Other people's work checks it.** sigrok's decoders read everything it sends, and it reads real recordings of a USB mouse and three infrared remotes.
+- **Its listening half has been tried on real wires.** Hansika recorded a remote with an Elegoo Uno doing the recorder's job. The guesser named it NEC infrared and read all five buttons correctly ([details](arduino/README.md)).
+- **The chip design itself has not run on real hardware yet.** Its results come from simulation, formal proof and the layout tools.
 
 ## For judges
 | To see | Open |
@@ -82,7 +83,7 @@ The chip layout was finished first. SWD, 1-Wire, CAN, TV remotes and USB were wr
 | 1-Wire | 29 | Every pulse width, presence, 8-byte serial number with its CRC |
 | CAN send | 11 | Bit stuffing and checksum at 125 and 500 kbit/s, then acknowledges |
 | CAN listen | 8 | Frames from a node whose clock is 0.4% off; a damaged frame is rejected |
-| TV remote (NEC) | 42 send, 20 receive | 38 kHz carrier within 1%, every light and dark time, "key held" repeats; 18 button presses recorded from two real remotes |
+| TV remote (NEC) | 42 send, 20 receive | 38 kHz carrier within 1%, every light and dark time, "key held" repeats; 23 button presses recorded from three real remotes |
 | USB, low speed | 41 send, 25 receive | A device model with a clock 1.2% off checks every bit through reset, descriptor, address and data; ACK 3.2 bit times after the device. 77 packets recorded from real devices |
 
 The CAN listener shows what traps are for: every edge jumps to one `sync half` instruction, so the bit timer is corrected on every edge.
@@ -121,5 +122,5 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - The guesser does not recognise JTAG, full-speed USB, remote CAN frames, or 1-Wire at overdrive speed.
 
 ## Who did what, and AI use
-Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations.
+Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She wired up the Elegoo listener, found and fixed its wiring faults, and made the recordings in `arduino/recordings/`. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations.
 
