@@ -95,7 +95,7 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | Check | How to run | Result |
 |---|---|---|
 | Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 32 of 32 pass |
-| The 27 of these that use the chip, on its final gates | GitHub `gds` action, `gl_test` job, December 26, 2026 | 27 of 27 pass |
+| The same tests on the chip's final gates | GitHub `gds` action, `gl_test` job, December 27, 2026 | 32 of 32 pass |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
 | Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 35 of 35 caught: 22 in the chip, 13 in the SWD, 1-Wire, CAN, TV remote and USB code |

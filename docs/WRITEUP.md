@@ -15,7 +15,7 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **Five of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 23 of Parrot's transmissions exactly as sent, in ten protocols.
-- **All 32 tests pass.** The 27 chip tests written before the TV remote and USB also passed on its final gates, and formal proofs cover every possible program.
+- **All 32 tests pass**, on the design and again on the chip's final gates. Formal proofs cover every possible program.
 - **It has not run on real hardware yet.** An FPGA version is built and passes in simulation.
 
 ## How it works
@@ -178,7 +178,7 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 | Check | What it catches | Result |
 |---|---|---|
 | 32 tests with separate device models | Wrong behavior at the pins | All pass |
-| 27 chip tests on the final gates | Errors added by synthesis and layout | All pass |
+| The same 32 tests on the final gates | Errors added by synthesis and layout | All pass |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 23 of 23 match |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
