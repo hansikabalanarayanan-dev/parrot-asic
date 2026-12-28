@@ -12,8 +12,6 @@ Chips talk to each other over wires, and every kind of conversation has its own 
 
 It speaks 11 protocols. Each one is a program, so new ones can be added after the chip is made.
 
-I'm Hansika Balanarayanan. I lead this project and built its bench test. I directed Claude, an AI model, which wrote the design and code ([who did what](#who-did-what-and-ai-use)).
-
 **[Read my full write-up](docs/WRITEUP.md)**
 
 ![Parrot records two unknown wires, identifies I2C, then loads a program to speak it](docs/img/listen-identify-talk.png)
