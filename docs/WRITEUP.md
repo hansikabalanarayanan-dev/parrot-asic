@@ -248,6 +248,19 @@ The spare speed was a choice. 60 MHz is the clock confirmed for the demo board, 
 
 The `fpga/` folder has the same design files built for a Sipeed Tang Nano 20K, controlled by a Raspberry Pi Pico. It uses 26% of the board's flip-flops and runs from its 27 MHz crystal. The guide covers wiring and two demos: Parrot talking to itself, and Parrot identifying a mystery signal from the Pico. Both pass in simulation. Neither has been tried on real boards.
 
+## Where it could help
+
+Parrot is for the moment you find a connector and no manual. These are uses the design is suited to, not jobs it has already done.
+
+- **Repairing old equipment.** A machine's display or sensor fails and its maker is gone. Parrot could record the working signals, help identify them, and then stand in for the broken part.
+- **Security research.** Researchers could check what a smart lock or camera sends between its own chips, on devices they are allowed to test.
+- **Joining things that don't match.** Two engines can run two protocols at once, so an old device could talk to a newer one while the host passes the data across.
+- **Testing a board early.** Parrot can act as an I2C or SPI device before the real part arrives. It could also send bad data on purpose, to see how the board copes.
+- **Teaching.** Students could see what a remote, a mouse or a sensor is really saying. Our bench test is a small version of this.
+- **Adding a missing port.** A microcontroller without 1-Wire or CAN could gain it by loading a program. CAN also needs a transceiver.
+
+Every use needs a host to load the programs, and equipment at other voltages needs a level shifter. It is a prototype, so it doesn't belong in safety-critical systems.
+
 ## What it can't do
 
 - On a real bus of a kind it was never taught, the guesser may still give a wrong name instead of "unknown".
