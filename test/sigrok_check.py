@@ -40,6 +40,8 @@ def check(r):
         return got == ["#%02x%02x%02x" % (said[1], said[0], said[2])], got
     if k == "jtag":                                                                 # the chip under test shifts its ID out, lowest bit first
         got = "".join(sigrok(r, 60_000_000, "jtag" + o, "jtag=bit-tdo")); return f"{said:032b}"[::-1] in got, got
+    if k == "i2s":
+        got = sigrok(r, 60_000_000, "i2s" + o, "i2s"); return got == [f"{side} channel: {v:08x}" for f in said for side, v in zip(("Left", "Right"), f)], got
     if k == "nec":                                                                  # sigrok removes the 38 kHz carrier itself
         got = sigrok(r, 1_000_000, "ir_nec" + o + ":polarity=active-high:cd_freq=38000", "ir_nec=addr:cmd:addr-inv:cmd-inv:warnings")
         t = " ".join(got); return all(re.search(rf"\b{n}: 0x{v:02X}\b", t, re.I) for n, v in (("Address", said[0]), ("Command", said[2]))), got

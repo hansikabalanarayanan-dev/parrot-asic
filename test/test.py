@@ -272,6 +272,42 @@ async def test_new_protocol_ws2812(dut):
     await ns(60000); c.note("ws2812", dict(din=4), data)
 
 @cocotb.test()
+async def test_i2s_audio(dut):
+    """A model of an audio converter: it reads on rising clocks, finds words from the word-select wire alone, and measures the timing."""
+    c = await boot(dut)
+    for rate, tick in ((8000, 117), (44100, 21)):
+        sck, ws, sd = rnd.sample(range(8), 3); half = tick * CLK_NS; moved = {ws: 0, sd: 0}; rises, words, cur = [], [], None
+        assert abs(1e9 / (64 * half) / rate - 1) < .013         # whole clocks per tick: at 44.1 kHz the pitch is 1.2% high
+        await c.wr(1, 0); await c.load(0, P.i2s(sck, ws, sd), tick, 1 << sck | 1 << ws | 1 << sd); await c.wr(1, 1); await ns(2000)
+        async def converter():
+            nonlocal cur
+            old = [c.bus(p) for p in (sck, ws, sd)]; side = old[1]
+            while True:
+                await ValueChange(c.d.uio_in); await ns(.001); new = [c.bus(p) for p in (sck, ws, sd)]
+                for p, a, b in zip((ws, sd), old[1:], new[1:]):
+                    if a != b: assert not new[0], "a wire moved while the clock was high"; moved[p] = now()
+                if new[0] and not old[0]:
+                    t = now(); assert all(t - m > .4 * half for m in moved.values()), "no time to settle before the clock rises"
+                    if rises: assert abs(t - rises[-1] - 2 * half) < 20, "uneven clock"
+                    rises.append(t)
+                    if cur is not None: cur.append(new[2])
+                    if new[1] != side:                          # this was the last bit of a word; the next one is for the other side
+                        if cur is not None: words.append((side, cur))
+                        side, cur = new[1], []
+                old = new
+        frames = [(0x8000, 0x7FFF), (1, 0xFFFE)] + [(rnd.randrange(65536), rnd.randrange(65536)) for _ in range(3)]
+        data = [b for f in frames for v in f for b in (v >> 8, v & 255)]; todo = list(data); c.mark(); t = cocotb.start_soon(converter())
+        while todo:                                             # as many bytes as fit, in one transfer
+            room = 4 - ((await c.rd(0x15))[0] >> 4 & 7)
+            if room: await c.wr(0x13, *todo[:room]); todo = todo[room:]
+        await ns(44 * 2 * half)                                 # up to five bytes are still on their way
+        assert [(s, sum(b << 15 - i for i, b in enumerate(w)), len(w)) for s, w in words] == [(s, v, 16) for f in frames for s, v in enumerate(f)]
+        assert not (await c.rd(2))[0] >> 4 & 1; t.cancel()
+        await c.send(0, 1, 2); await ns(20 * 2 * half)          # the sound had a gap: the chip must say so
+        assert (await c.rd(2))[0] >> 4 & 1, "a gap in the sound was not reported"
+        c.note("i2s", dict(sck=sck, ws=ws, sd=sd), [list(f) for f in frames])     # sigrok reports a word when the next one starts, so log that too
+
+@cocotb.test()
 async def test_tv_remote(dut):
     """NEC infrared: one engine flashes an LED at 38 kHz, a model of a receiver module strips the carrier, the other engine decodes.
     The gate-level run plays it ten times faster, because a real code lasts 68 ms."""

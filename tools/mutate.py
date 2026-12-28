@@ -41,6 +41,8 @@ BUGS = [  # file, original text, broken text
     ("tools/protocols.py", "        jmp rest            ; both wires low: end of packet", "        jmp ones            ;"),
     ("tools/protocols.py", "   big: jmp x-- all         ;", "   big: jmp low             ;"),
     ("tools/protocols.py", "        jmp low\n     b: @ set led 1\n        @ set led 0\n", "        jmp low\n     b: @ set led 1\n        @ nop\n"),
+    ("tools/protocols.py", "        set ws t            ;", "        nop                 ;"),
+    ("tools/protocols.py", "  idle: jmp txe idle ", "  idle: nop          "),
     ("tools/copycat.py", "k = max(1, round(t / tick) - done)", "k = max(1, round(n / tick) - 1)"),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),

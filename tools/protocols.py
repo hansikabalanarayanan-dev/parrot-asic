@@ -273,6 +273,36 @@ def ws2812(d):                        # LED strips. tick = 0.4 us
         jmp y-- bit
         jmp top""", d=d)
 
+def i2s(sck, ws, sd):
+    """Digital sound to an I2S converter or amplifier, 16-bit stereo. tick = half a bit, so clock / (64 * sample rate).
+    Send left high byte, left low byte, right high, right low, and so on. If the host is too slow, "late" rises."""
+    return assemble("""
+        set sck 1
+        set ws 1            ; so that the first word begins with a change
+        set sd 0
+  idle: jmp txe idle        ; no clock until there is sound to send
+        sync
+        @ set sck 0
+        set ws 0            ; low = left. It changes one bit ahead of the data
+        @ set sck 1
+  word: pull                ; high byte
+        ldi y 7
+    hi: @ set sck 0         ; wires change while the clock is low ...
+        out sd msb
+        @ set sck 1         ; ... and are read when it rises
+        jmp y-- hi
+        pull                ; low byte, all but its last bit
+        ldi y 6
+    lo: @ set sck 0
+        out sd msb
+        @ set sck 1
+        jmp y-- lo
+        @ set sck 0
+        set ws t            ; last bit: already announce the other side
+        out sd msb
+        @ set sck 1
+        jmp word""", sck=sck, ws=ws, sd=sd)
+
 def swd(clk, dio):
     """ARM Serial Wire Debug. tick = half a clock. Host sends (bits-1, 0, byte) to write up to
     8 bits, or (bits-1, 1) to let go of the wire and read up to 8 bits. Bit 0 goes first.
