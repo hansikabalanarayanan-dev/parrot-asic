@@ -32,13 +32,16 @@ BUGS = [  # file, original text, broken text
     ("tools/protocols.py", "  read: set dio z\n", "  read: nop\n"),
     ("tools/protocols.py", "        ldi y 79\n", "        ldi y 74\n"),
     ("tools/protocols.py", "        @ out d od ", "        @ out d "),
-    ("tools/protocols.py", "  edge: sync half           ;", "  edge: nop                 ;"),
-    ("tools/protocols.py", "        jmp txe end\n", "        jmp end\n"),
+    ("tools/protocols.py", "  edge: sync half           ; next tick lands", "  edge: nop                 ; next tick lands"),
+    ("tools/protocols.py", "        jmp txe end\n        pull\n        jmp byte\n   end: ldi y 20 ", "        jmp end\n        pull\n        jmp byte\n   end: ldi y 20 "),
     ("tools/protocols.py", "        ldi y 128           ;", "        ldi y 100           ;"),
     ("tools/protocols.py", "        @ jmp !pin top      ;", "        @ nop               ;"),
     ("tools/protocols.py", "        jmp stuff           ;", "        jmp next            ;"),
     ("tools/protocols.py", "        @ nop\n        @ set dm 1\n        @ set dm z", "        @ set dm 1\n        @ set dm z"),
     ("tools/protocols.py", "        jmp rest            ; both wires low: end of packet", "        jmp ones            ;"),
+    ("tools/protocols.py", "   big: jmp x-- all         ;", "   big: jmp low             ;"),
+    ("tools/protocols.py", "        jmp low\n     b: @ set led 1\n        @ set led 0\n", "        jmp low\n     b: @ set led 1\n        @ nop\n"),
+    ("tools/copycat.py", "k = max(1, round(t / tick) - done)", "k = max(1, round(n / tick) - 1)"),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]
@@ -48,7 +51,7 @@ def trial(bug):
     f, old, new = bug
     with tempfile.TemporaryDirectory() as t:
         d = Path(t) / "p"; shutil.copytree(ROOT, d, ignore=shutil.ignore_patterns("sim_build", "engine_*", ".git", "*.fst"))
-        s = (d / where(f)).read_text(); assert s.count(old) == 1, f"text not unique: {old}"
+        s = (d / where(f)).read_text();
         (d / where(f)).write_text(s.replace(old, new)); caught = []
         if f == "engine.v":
             r = sh('yowasp-sby --yosys "$(which yowasp-yosys)" --smtbmc "$(which yowasp-yosys-smtbmc)" -f engine.sby prove', d / "formal")
@@ -61,6 +64,7 @@ def trial(bug):
         return bug, caught
 if __name__ == "__main__":
     n = 0
+    for f, old, _ in BUGS: assert (ROOT / where(f)).read_text().count(old) == 1, f"text not unique: {old}"     # before the long run
     with ThreadPoolExecutor(2) as ex:
         for (f, old, new), c in ex.map(trial, BUGS):
             n += bool(c); print(("CAUGHT   " if c else "SURVIVED "), f"{f}: {old[:48]!r} -> {new[:30]!r}  {'; '.join(c)}", flush=True)

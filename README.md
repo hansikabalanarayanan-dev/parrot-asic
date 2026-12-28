@@ -18,6 +18,7 @@ It speaks 11 protocols. Each one is a program, so new ones can be added after th
 
 ## In short
 - **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right. Later it learned USB: it names all 13 usable recordings of real low-speed devices, and finds D+ and D-.
+- **If it can't name a signal, it can copy it.** In simulation it heard 78 real signals it was never taught, from humidity sensors to model trains, and repeated 55 of them, every change within a quarter of a microsecond. The other 23 were too fast, and the chip flagged every one.
 - **It learned five protocols after its layout was finished**: SWD, 1-Wire, CAN, TV remotes and low-speed USB. `git diff 26b9667 -- src` prints nothing.
 - **Other people's work checks it.** sigrok's decoders read everything it sends, and it reads real recordings of a USB mouse and four infrared remotes.
 - **I tried its listening half on real wires.** I recorded a remote with my Elegoo Uno doing the recorder's job. The guesser named it NEC infrared and read all five buttons correctly. My second remote, with a code it had never been taught, fooled it. It knows that one now ([details](arduino/README.md)).
@@ -30,6 +31,7 @@ It speaks 11 protocols. Each one is a program, so new ones can be added after th
 | Instruction set, registers, loading a program | [docs/info.md](docs/info.md) |
 | Every protocol program, with comments | [tools/protocols.py](tools/protocols.py) |
 | The tests | [test/test.py](test/test.py), then `cd test && make` |
+| Try the guesser in a browser, on real recordings or your own | [demo/index.html](demo/index.html): download it and open it |
 | Try the listening half on an Arduino | [arduino/README.md](arduino/README.md) |
 | Known limits | [below](#known-limits) |
 | Who did what, and AI use | [below](#who-did-what-and-ai-use) |
@@ -46,6 +48,7 @@ It speaks 11 protocols. Each one is a program, so new ones can be added after th
 | Programs | `tools/protocols.py` | UART, SPI (controller and device), I2C (controller and device), PS/2, JTAG, WS2812 LEDs. Added after the layout was finished: SWD, 1-Wire, CAN (send and listen), NEC TV remotes (send and receive), low-speed USB (host side and listening). |
 | CAN frames | `tools/can_frame.py` | Host side of CAN: bit stuffing, checksum, frame checks. |
 | USB packets | `tools/usb_packet.py` | Host side of USB: checksums and packet checks. |
+| Copycat | `tools/copycat.py` | Turns one wire of a recording into bytes the chip can repeat, for signals nobody can name. |
 | Guesser | `tools/guesser.py` | Scores every protocol idea by the evidence for it, or answers "unknown". |
 | FPGA prototype | `fpga/`, `host/` | The same chip files on a Tang Nano 20K, driven by a Raspberry Pi Pico. Not yet tried on real hardware. |
 
@@ -102,11 +105,11 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 ## Verification
 | Check | How to run | Result |
 |---|---|---|
-| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 33 of 33 pass |
-| The same tests on the chip's final gates | GitHub `gds` action, `gl_test` job, December 27, 2026 | 33 of 33 pass |
+| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 35 of 35 pass |
+| The first 33 of them on the chip's final gates | GitHub `gds` action, `gl_test` job, December 27, 2026 | 33 of 33 pass |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
-| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 35 of 35 caught: 22 in the chip, 13 in the SWD, 1-Wire, CAN, TV remote and USB code |
+| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 38 of 38 caught: 22 in the chip, 16 in the programs and host tools |
 | Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 23 of 23 match, 10 protocols |
 | Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
 | Guesser on simulated signals, with decoys | `cd tools && python3 evaluate.py 1000 9091` | see below |
@@ -118,6 +121,7 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 Bug planting found gaps in the tests (jump conditions, full buffers, one pin guard, the noise filter, illegal CAN bit patterns). New tests now cover them.
 
 ## Known limits
+- Copying an unnamed signal works on one wire, for up to 128 changes, at about one change every 15 microseconds. Longer silences are shortened.
 - On a real bus of a kind it was never taught, the guesser may give a wrong name instead of "unknown" (20 of 60 recordings).
 - The chip design has only been tested in simulation. My Elegoo test covers the listening idea and the guesser, not the chip.
 - Listening cannot tell which SPI data wire is MOSI and which is MISO.

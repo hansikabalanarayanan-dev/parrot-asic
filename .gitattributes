@@ -7,3 +7,4 @@ Makefile -linguist-detectable
 Dockerfile -linguist-detectable
 *.sh -linguist-detectable
 *.ino -linguist-detectable
+*.html -linguist-detectable

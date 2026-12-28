@@ -6,6 +6,7 @@ import cocotb, cocotb.utils
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, Event, FallingEdge, First, RisingEdge, SimTimeoutError, Timer, ValueChange, with_timeout
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import copycat
 import protocols as P
 from guesser import Capture, guess
 from parrot_asm import assemble
@@ -434,6 +435,69 @@ async def test_identify_usb_and_remote(dut):
         for t in f["us"][:80]: v = 1 - v; c.drive(ir, v); await ns(t * 100)
     r = await c.listen(remote); g = guess(Capture(r.level0, r.log, CLK_HZ // 10)); dut._log.info(f"unknown wire -> {g}")
     assert [x["protocol"] for x in g] == ["nec"] and g[0]["pins"] == dict(ir=ir) and g[0]["data"][0][:len(f["sigrok"][0])] == f["sigrok"][0]
+
+async def play_back(c, dut, rec, w):
+    """One recording: listen, fail to name it, then say it again on wire w. -> (worst timing error in ns, tick in ns, late flag)"""
+    # A slow signal is played faster, which is the same as running the chip slower. A fast one is never slowed down.
+    src = rnd.choice([p for p in range(8) if p != w]); us = rec["us"]; clk = CLK_NS / 1000
+    speed = max(1, min(min(us) / (128 * clk), sorted(us)[len(us) // 4] / (900 * clk))); us = [min(x / speed, 1300) for x in us]    # the recorder's timer stops at 1,092 us
+    c.drive(src, rec["start"]); await ns(500)
+    async def device():
+        v = rec["start"]
+        for t in [0] + us: await ns(max(t * 1000, .1)); v = 1 - v; c.drive(src, v)
+    cap = await c.listen(device); raw = Capture(cap.level0, cap.log, CLK_HZ); g = guess(cap); lengths = copycat.changes(raw, src)
+    tick, data = copycat.wire(lengths); idle = rec["start"]; await c.load(0, P.replay(w, idle), tick, 1 << w)
+    seen, prev = [], None
+    async def watch():
+        while True: await c.edge(w); seen.append((now(), c.bus(w)))
+    await c.wr(1, 1); await ns(100); m = cocotb.start_soon(watch()); i = 0
+    while i < len(data):
+        n = min(4 - ((await c.rd(0x15))[0] >> 4 & 7), len(data) - i)
+        if n: await c.wr(0x13, *data[i:i + n]); i += n
+    while (await c.rd(0x15))[0] >> 4 & 7: pass
+    await ns(lengths[-1] * CLK_NS + 2000); m.cancel(); late = bool((await c.rd(2))[0] & 0x10); await c.wr(1, 0); c.drive(src, None)
+    want = [0]
+    for t in us: want.append(want[-1] + min(t * 1000, 65535 * CLK_NS))       # the recorder's timer stops at 65535
+    ok = len(seen) == len(want) and [v for _, v in seen] == [(idle + 1 + k) % 2 for k in range(len(seen))]
+    worst = max(abs(t - seen[0][0] - x) for (t, _), x in zip(seen, want)) if ok else 1e9
+    return g, worst, tick * CLK_NS, late
+
+@cocotb.test()
+async def test_copycat(dut):
+    """Real signals the guesser cannot name: a humidity sensor, a radio clock, a model train, a phone charger ... (sigrok project,
+    public domain, chosen by rule: the first unnamed one-wire recording of
+    each kind with no pulse under 1 us and at most a quarter under 15 us, which the host link can keep up with; a radio clock is left out
+    only because it takes minutes to simulate). The chip hears each one and repeats it."""
+    files = json.loads(Path(os.environ.get("COPY_FILE") or Path(__file__).resolve().parent / "real_unknown.json").read_text())
+    if os.environ.get("GATES") == "yes": files = [{**files[0], "us": files[0]["us"][:40]}]      # the official run may take six hours at most
+    if os.environ.get("FAST") == "yes": files = files[:3]
+    good = 0
+    for f in files:
+        c = await boot(dut); g, worst, tick, late = await play_back(c, dut, f, rnd.randrange(8)); good += worst <= tick + 40 and not late
+        dut._log.info(f"COPY {f['file']}: guess {[x['protocol'] for x in g]}, worst error {worst:.0f} ns, tick {tick:.0f} ns, late {late}")
+        if not os.environ.get("COPY_FILE"):
+            assert g[0]["protocol"] == "unknown"; assert worst <= tick + 40 and not late, f["file"]
+    dut._log.info(f"COPY total {good} of {len(files)}")
+
+@cocotb.test(skip=os.environ.get("GATES") == "yes")       # 40 minutes on gates, too long for the official run
+async def test_copycat_infrared(dut):
+    """A remote is copied without decoding it: its recorded flashes go out through an infrared LED with the 38 kHz carrier put back,
+    and a model of a receiver module, then the chip's own NEC program, must read the same button."""
+    f = json.loads((Path(__file__).resolve().parent / "real_remotes.json").read_text())[-1]; fast = 10   # the remote that once fooled the guesser
+    c = await boot(dut); ir, led, rx = rnd.sample(range(8), 3); c.drive(ir, 1); c.drive(rx, 1); await ns(500)
+    async def remote():
+        v = 1
+        for t in [0] + f["us"][:67]: await ns(max(.1, t * 1000 / fast)); v = 1 - v; c.drive(ir, v)
+    cap = await c.listen(remote); tick, data = copycat.infrared(copycat.changes(cap, ir), CLK_HZ, 38e3 * fast)
+    await c.load(0, P.replay_ir(led), tick, 1 << led); await c.load(1, P.nec_rx(rx), 50625 // fast, 0, rx)
+    async def module():
+        cyc = 1e9 / 38e3 / fast; n = 0
+        while True:
+            try: await with_timeout(c.edge(led, 1), round(cyc * 3), "ns"); n += 1
+            except SimTimeoutError: n = 0; c.drive(rx, 1); continue
+            if n == 3: c.drive(rx, 0)
+    cocotb.start_soon(module()); await c.wr(1, 3); await c.send(0, *data)
+    assert await c.recv(1, 4) == f["sigrok"][0]
 
 @cocotb.test()
 async def test_real_usb_traffic(dut):

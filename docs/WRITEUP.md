@@ -15,7 +15,8 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **Five of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 23 of Parrot's transmissions exactly as sent, in ten protocols.
-- **All 33 tests pass.** They also pass on the chip's final gates. Formal proofs cover every possible program.
+- **All 35 tests pass.** The first 33 also passed on the chip's final gates. Formal proofs cover every possible program.
+- **If it can't name a signal, it can copy it.** In simulation it repeated 55 of 78 real signals it had never been taught, and flagged the other 23 as too fast.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
 ## How it works
@@ -50,7 +51,9 @@ None of Parrot's parts is a new idea alone. What we set out to do was join them 
 - **Protocol detection.** Texas Instruments has [a patent](https://patentsgazette.uspto.gov/week44/OG/html/1527-5/US12132810-20241029.html) on circuits that tell I2C from SPI, and [another patent](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/12524321) describes test equipment that detects the type of bus.
 - **Finding unknown pins.** The [JTAGulator](https://github.com/grandideastudio/jtagulator) and the [Bus Pirate's pin finder](https://docs.buspirate.com/docs/devices/jtag-swd-pin-finder/) look for debug ports by sending test signals. Parrot sends nothing until it has a program to run.
 
-Parrot records on the chip, weighs the evidence on the host, and then talks through the same eight pins.
+- **Other entries in this competition.** Several also work with unknown signals, and some do it on the chip itself: [Sangam](https://github.com/Nukebyt/sangam) has a detector for UART, I2C and SPI, and [satviki-m's entry](https://github.com/satviki-m/protocol-emulator) can identify a signal and answer with no host. Listening first is not unique to Parrot.
+
+What Parrot adds is a hard test of the idea, on 508 recordings of real devices. 139 of them stayed hidden until the guesser was finished, and the misses are published along with the hits. It also has an answer for the signals it cannot name.
 
 ### Compared with the RP2040's PIO
 
@@ -147,6 +150,23 @@ It runs on the host, so it can keep learning after the chip is made. CAN, 1-Wire
 
 USB is the clearest case. Given two unknown wires, the guesser finds which is D+, takes the packets apart and checks their checksums. It named all 13 usable recordings of real low-speed devices, and 8 of 10 real TV remotes. We had those recordings while writing it, so this is not a blind result. Full-speed USB is too fast for Parrot to time, and it stays "unknown".
 
+### When it can't name a signal, it copies it
+
+"Unknown" used to be the end. Now the chip can repeat what it heard, change by change, without knowing what it means. That needed one new program of 20 instructions, again with nothing changed in `src/`.
+
+The real test was every one-wire recording in the sigrok library that Parrot had never been taught and rightly called "unknown": 78 of them. They include humidity sensors, radio clocks, model trains, TVs talking over HDMI, weather stations and phone chargers. 29 are humidity sensors, so the count leans towards them. In simulation, the chip heard each one and said it again:
+
+- **55 of 78 came out right**, every change within a quarter of a microsecond.
+- **19 were too fast**, among them USB Power Delivery, digital audio and a car network.
+- **4 radio clock recordings failed** because of short bursts of noise, which the sped-up simulation made too fast.
+- **All 23 misses were reported by the chip's own "late" flag.** It never sent a bad copy silently.
+
+The limit is the link to the host, which has to deliver two bytes for every change. About one change every 15 microseconds is comfortable, with faster bursts. Slow signals were played faster to save simulation time, which is the same as running the chip slower. Silences longer than the recorder's timer come out shortened.
+
+A second program adds the 38 kHz flicker of infrared. The Fire TV remote described below can be copied this way without decoding it: in simulation, the copy goes out through an LED and reads back as the same button.
+
+Copying is not understanding. Many devices check a counter or a password that changes each time, and an old recording won't satisfy them. Only copy signals you are allowed to.
+
 ### The exam we didn't write
 
 In our own simulator the guesser looks excellent: eight of ten signal types score above 97%. But that simulator was built alongside the guesser, so the two can share blind spots.
@@ -211,12 +231,12 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 
 | Check | What it catches | Result |
 |---|---|---|
-| 33 tests with separate device models | Wrong behavior at the pins | All pass |
-| The same tests on the final gates | Errors added by synthesis and layout | All pass |
+| 35 tests with separate device models | Wrong behavior at the pins | All pass |
+| The first 33 on the final gates | Errors added by synthesis and layout | All pass |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 23 of 23 match |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
-| Planted bugs | Weak tests | 35 of 35 caught, after new tests |
+| Planted bugs | Weak tests | 38 of 38 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.

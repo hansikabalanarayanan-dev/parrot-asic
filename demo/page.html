@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What is on this wire?</title>
+<meta name="claude:search" content="A live demo of the Parrot chip's protocol guesser. Pick a recording of a real device, or paste your own from an Arduino, and see the wires, the protocol it finds, the evidence and the decoded data. If it can't name the signal, it shows how the chip would copy it. A browser logic analyzer with a teal and coral look.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1a1d);--ink:light-dark(#14262b,#e6f0f1);--soft:light-dark(#52656b,#9db2b7);--teal:light-dark(#0b6e78,#58c4cf);--deep:light-dark(#0b4f57,#0a3d44);--coral:#ff6b4a;--pale:light-dark(#e4f1f2,#14292d);--line:light-dark(#c5d8da,#2b4448)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2{line-height:1.08;margin:0;font-weight:800}h2{font-size:26px}p{margin:.5em 0;max-width:68ch}a{color:inherit}
+.band{padding:clamp(22px,3.5vw,48px) max(5vw,16px)}.in{max-width:1160px;margin:auto}
+code,textarea,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;overflow-wrap:anywhere}
+button{font:inherit;min-height:44px;cursor:pointer}:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap"></head><body>
+<style>
+.top{background:var(--deep);color:#fff}.top h1{font-size:clamp(32px,5vw,50px)}.top p{color:#d3e8ea}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.pick button{background:transparent;color:#fff;border:1.5px solid #6fa9af;border-radius:22px;padding:6px 16px}
+.pick button[aria-pressed=true]{background:var(--coral);border-color:var(--coral);color:#1c0d08;font-weight:600}
+.scope{background:#062e33;margin-top:18px;border-radius:10px;padding:10px 0 4px;overflow-x:auto}.scope svg{display:block}
+.src{font-size:14px}
+</style>
+<section class="band top"><div class="in"><h1>What is on this wire?</h1>
+<p>Parrot is a chip that listens before it talks. These are recordings of real devices. Pick one, and the software that works beside the chip will try to name it.</p>
+<div class="pick" id="pick"></div><div class="scope" id="scope"></div><p class="src" id="src"></p></div></section>
+<style>
+.ans{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:24px 48px}
+.big{font-size:clamp(34px,5vw,54px);font-weight:800;line-height:1.05;color:var(--teal)}.big.no{color:var(--coral)}
+.ans h2{margin-bottom:10px}.bar{height:14px;background:var(--pale);border-radius:7px;position:relative;margin:10px 0 4px;overflow:hidden}.bar i{position:absolute;inset:0 auto 0 0;background:var(--teal)}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:12px 0}dt{color:var(--soft)}dd{margin:0}
+.pl{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.5em;gap:4px 10px;align-items:center;font-size:15px}.pl i{height:12px;background:var(--coral);border-radius:3px}.pl i.hi{background:var(--teal)}
+@media(max-width:760px){.ans{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band"><div class="in ans"><div><h2>The answer</h2><div id="name" class="big"></div><div id="ev"></div><p id="live" class="src" role="status" style="color:var(--soft)"></p></div><div><h2 id="dh"></h2><div id="data"></div></div></div></section>
+<style>.own{background:var(--pale)}textarea{width:100%;min-height:130px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:12px;font-size:16px}
+.own button{background:var(--teal);color:light-dark(#fff,#06262a);border:0;border-radius:8px;padding:8px 22px;font-weight:600;margin-top:10px}.own button:disabled{opacity:.5;cursor:default}</style>
+<section class="band own"><div class="in"><h2>Try your own recording</h2>
+<p>Record a signal with the <a href="https://github.com/hansikabalanarayanan-dev/parrot-asic/tree/main/arduino">Arduino listener</a> and paste what the Serial Monitor prints. Nothing leaves this page.</p>
+<label for="paste">Lines that start with [</label><textarea id="paste" spellcheck="false" placeholder="[63,(62,65535),(63,18135),(62,9161), ...]"></textarea><button id="go" disabled>Loading Python...</button><p id="msg" role="alert"></p></div></section>
+<style>.how{columns:2 340px;column-gap:48px}.how p{break-inside:avoid;margin-top:0}</style>
+<section class="band"><div class="in"><h2 style="margin-bottom:14px">How it decides</h2><div class="how">
+<p><b>It tries to decode the recording</b> as every protocol it knows, on every sensible choice of wires. Rules that hold add evidence. Broken rules take it away.</p>
+<p><b>It needs 10 bits of evidence.</b> If the checks were independent, luck would get that far less than once in 1,000 tries. Below that it says "unknown".</p>
+<p><b>It is sometimes wrong.</b> On 139 recordings of real devices it had never seen, it got 63% right, said "unknown" to 27% and was wrong on 11%. These examples were picked to show what it does, not how often it is right.</p>
+<p><b>Unknown isn't the end.</b> The chip can still repeat a slow one-wire signal, change for change. That works in simulation; the chip has not been made yet.</p></div>
+<p>This page runs the project's own <code>guesser.py</code>, unchanged. <a href="https://github.com/hansikabalanarayanan-dev/parrot-asic">Code and write-up</a>. Recordings marked sigrok come from the <a href="https://github.com/sigrokproject/sigrok-dumps">sigrok project</a> and are in the public domain.</p></div></section>
+<script>{
+const S=/*SAMPLES*/[], PY=/*PY*/{};
+const $=i=>document.getElementById(i), el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const NAMES={uart:'UART',i2c:'I2C',spi:'SPI',can:'CAN',usb:'Low-speed USB',nec:'NEC remote',samsung:'Samsung remote',onewire:'1-Wire',ps2:'PS/2',swd:'SWD',ws2812:'WS2812 LEDs',pwm:'Steady clock',unknown:'Unknown'};
+let cur=null;
+const time=u=>u>=1000?(u/1000).toFixed(u<1e4?1:0)+' ms':(u<10?u.toFixed(1):Math.round(u))+' us';
+function scope(r){
+  const box=$('scope'),wires=r.wires,W=Math.max(box.clientWidth,620),rh=wires.length>3?34:46,L=70,cap=Math.max(...r.log.slice(1).map(x=>x[1]).sort((a,b)=>a-b).slice(0,Math.ceil(r.log.length*.9)))*2;
+  let t=0;const pts=[[0,r.level0]];r.log.slice(0,70).forEach(([v,d],i)=>{t+=i?Math.min(d,cap):cap/6;pts.push([t,v])});t+=cap/6;const X=x=>L+x/t*(W-L-14);
+  const NS='http://www.w3.org/2000/svg',s=document.createElementNS(NS,'svg');s.setAttribute('width',W);s.setAttribute('height',wires.length*rh+12);s.setAttribute('role','img');s.setAttribute('aria-label','Recorded levels on '+wires.length+' wire(s)');
+  wires.forEach((w,k)=>{const hi=k*rh+8,lo=hi+rh-16,Y=v=>v>>w.bit&1?hi:lo;let d=`M${L} ${Y(r.level0)}`,p=r.level0;for(const [x,v] of pts.slice(1)){d+=`H${X(x).toFixed(1)}`;if((v^p)>>w.bit&1)d+=`V${Y(v)}`;p=v}d+=`H${W-14}`;
+    const a=document.createElementNS(NS,'path');a.setAttribute('d',d);a.setAttribute('fill','none');a.setAttribute('stroke',k%2?'#ffa08a':'#6fe0ea');a.setAttribute('stroke-width','1.6');s.append(a);
+    const n=document.createElementNS(NS,'text');n.setAttribute('x',14);n.setAttribute('y',(hi+lo)/2+5);n.setAttribute('fill','#d3e8ea');n.setAttribute('font-size','14');n.textContent=w.name;s.append(n)});
+  box.replaceChildren(s)}
+const fmt=x=>Array.isArray(x)?(x.length&&typeof x[0]==='string'?x[0]+' '+[].concat(...x.slice(1)).join(' '):x.map(fmt).join(' ')):typeof x==='number'?x.toString(16).toUpperCase().padStart(2,'0'):String(x);
+function show(r,live){
+  cur=r;scope(r);$('src').textContent=r.note;$('live').textContent=live;
+  const g=r.guess,n=$('name'),known=g.filter(x=>x.protocol!=='unknown');n.textContent=(known.length?known:g).map(x=>NAMES[x.protocol]||x.protocol).join(' + ');n.className='big'+(known.length?'':' no');
+  const ev=$('ev'),da=$('data');ev.replaceChildren();da.replaceChildren();$('dh').textContent=known.length?'What it read':'What the chip can still do';
+  const nm=b=>(r.wires.find(w=>w.bit===b)||{name:'pin '+b}).name;
+  for(const x of known){const b=el('div',null,'bar'),i=el('i');i.style.width=Math.min(100,x.bits/2)+'%';b.append(i);ev.append(b,el('div',`${x.bits} bits of evidence (needs 10)`));
+    const d=el('dl');for(const[k,v]of Object.entries(x.pins))d.append(el('dt',k.toUpperCase()),el('dd',[].concat(v).map(nm).join(', ')));
+    for(const[k,v]of Object.entries(x))if(!['protocol','bits','pins','data','period'].includes(k)&&v!==null&&typeof v!=='object')d.append(el('dt',k[0].toUpperCase()+k.slice(1)),el('dd',String(v)));ev.append(d);
+    if(x.data&&x.data.length){da.append(el('p','Decoded, in hexadecimal:'));for(const row of (Array.isArray(x.data[0])?x.data.slice(0,8):[x.data.slice(0,48)]))da.append(el('div',fmt(row),'mono'))}}
+  if(!known.length){ev.append(el('p','No protocol it knows has enough evidence, so it does not guess.'));
+    if(r.pulses){da.append(el('p','Copy it. The chip repeats every change at the moment it heard it, without knowing what it means. The signal is built from these pulses:'));const m=Math.max(...r.pulses.map(p=>Math.log(1+p[1]))),box=el('div',null,'pl');
+      for(const[lv,u,c]of r.pulses.slice(0,9)){const i=el('i',null,lv?'hi':'');i.style.width=(100*Math.log(1+u)/m)+'%';box.append(el('span',(lv?'High ':'Low ')+time(u)),i,el('span','x '+c))}da.append(box)}
+    else da.append(el('p','This recording has too few changes to copy.'))}
+}
+S.forEach((r,i)=>{const b=el('button',r.name);b.id='s'+i;b.onclick=()=>{document.querySelectorAll('#pick button').forEach(x=>x.setAttribute('aria-pressed',x===b));show(r,'Worked out when this page was built, by the same code.');if(run)check(r)};$('pick').append(b)});
+const ro=new ResizeObserver(()=>cur&&scope(cur));let run=null;
+$('s0').click();ro.observe($('scope'));
+function check(r){try{const g=JSON.parse(run(JSON.stringify({recs:r.recs,hz:r.hz})));r.guess=g.guess;show(r,'Worked out just now, in your browser.')}catch(e){$('live').textContent='Python stopped: '+e.message}}
+$('go').onclick=()=>{const m=$('msg');m.textContent='';const recs=[];
+  for(const l of $('paste').value.split('\n')){const s=l.trim();if(!/^\[\s*\d+\s*(,\s*\(\s*\d+\s*,\s*\d+\s*\)\s*)+\]$/.test(s))continue;const n=s.match(/\d+/g).map(Number);const log=[];for(let i=1;i+1<n.length;i+=2)log.push([n[i],n[i+1]]);if(log.length>8)recs.push([n[0],log])}
+  if(!recs.length){m.textContent='No usable recording found. Each one is a line like [63,(62,9101),(63,8928), ...] with more than 8 changes.';return}
+  try{const g=JSON.parse(run(JSON.stringify({recs,hz:2e6})));const r=recs[0],bits=[...Array(6).keys()].filter(b=>r[1].some(([v],i)=>((v^(i?r[1][i-1][0]:r[0]))>>b)&1));
+    document.querySelectorAll('#pick button').forEach(x=>x.setAttribute('aria-pressed',false));
+    show({level0:r[0],log:r[1],hz:2e6,recs,wires:bits.map(b=>({bit:b,name:'A'+b})),note:`Your recording${recs.length>1?`s: ${recs.length} read together, the first one shown`:''}.`,guess:g.guess,pulses:g.pulses},'Worked out just now, in your browser.');scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}catch(e){m.textContent='That could not be read: '+e.message}};
+const fail=()=>{$('go').textContent='Python did not load';$('msg').textContent='The examples above still work. To check your own recording, try another browser or run arduino/guess_capture.py.'};
+const sc=el('script');sc.src='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';sc.onerror=fail;
+sc.onload=async()=>{try{const py=await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/'});for(const[k,v]of Object.entries(PY))py.FS.writeFile(k,v);
+  py.runPython(`
+import json, sys
+sys.path.insert(0, ".")
+import copycat
+from guesser import Capture, guess
+def run(s):
+    d = json.loads(s); caps = [Capture(a, [tuple(x) for x in b], int(d["hz"])) for a, b in d["recs"]]
+    raw = Capture(d["recs"][0][0], [tuple(x) for x in d["recs"][0][1]], int(d["hz"]))
+    p = raw.active[0] if len(raw.active) == 1 and len(raw.log) > 8 else None
+    return json.dumps(dict(guess=guess(*caps), pulses=copycat.describe(raw, p) if p is not None else None))
+`);run=py.globals.get('run');$('go').disabled=false;$('go').textContent='Name this signal';if(cur&&S.includes(cur))check(cur)}catch(e){console.error(e);fail()}};
+document.body.append(sc);
+}</script></body></html>

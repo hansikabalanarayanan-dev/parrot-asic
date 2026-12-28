@@ -30,6 +30,8 @@ Parrot has two small programmable engines and a passive listener. A host loads p
 
 **Reading a recording:** stop listening, write 25, then read 384 bytes from 26. That is 128 entries of level, time high, time low, oldest first. Unused entries come first and read as 0. Reading uses the recording up.
 
+**Copying a signal nobody can name:** take one wire of a recording, pass `changes()` to `wire()` in `tools/copycat.py`, load `replay` with the tick it returns, start the engine, then send the bytes and keep the queue filled. If the "late" flag rises, the host was too slow. `infrared()` and `replay_ir` do the same for an infrared LED. Restart the engine for each signal.
+
 ## Instruction set
 
 Every instruction is 16 bits: `oooo t aaaaaaaaaaa`. Bits 15:12 choose the operation. Bit 11 (`t`, written `@`) makes it wait for the next tick. Each engine holds 64 instructions and runs one per clock unless it is waiting.

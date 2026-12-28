@@ -523,3 +523,69 @@ def usb_reset(dp, dm):
         set dp 0
         set dm 0
         halt""", dp=dp, dm=dm)
+
+def replay(w, idle=1):
+    """Say again what the recorder heard on one wire, whatever it was: every change at its own moment. Bytes and tick come from
+    tools/copycat.py: two per change, high first, for the number of ticks to wait minus one. 65,536 ticks at most.
+    If the host is too slow to keep the queue filled, the chip's 'late' flag says so. Restart the engine for each signal."""
+    return assemble(f"""
+        set w {idle}
+        pull
+        mov x tx
+        pull
+        sync                ; the clock starts when the first number is complete
+        jmp big
+   top: pull
+        mov x tx
+        pull                ; the low byte waits in tx while the high one is used up
+        jmp big
+   all: ldi y 255
+     a: @ nop
+        jmp y-- a
+   big: jmp x-- all         ; 256 ticks for each count of the high byte
+        mov y tx
+        jmp low
+     b: @ nop
+   low: jmp y-- b
+        @ set w t           ; the change itself
+        jmp top""", w=w)
+
+def replay_ir(led):
+    """The same for an infrared LED: light, dark, light ... with the 38 kHz carrier put back. tick = half a carrier cycle.
+    Two bytes for each stretch, high first: its length in carrier cycles."""
+    return assemble("""
+        set led 0
+        pull
+        mov x tx
+        pull
+        sync
+        jmp big
+ light: pull
+        mov x tx
+        pull
+        jmp big
+   all: ldi y 255
+     a: @ set led 1
+        @ set led 0
+        jmp y-- a
+   big: jmp x-- all
+        mov y tx
+        jmp low
+     b: @ set led 1
+        @ set led 0
+   low: jmp y-- b
+        pull                ; dark
+        mov x tx
+        pull
+        jmp gap
+   sil: ldi y 255
+     c: @ nop
+        @ nop
+        jmp y-- c
+   gap: jmp x-- sil
+        mov y tx
+        jmp end
+     d: @ nop
+        @ nop
+   end: jmp y-- d
+        jmp light""", led=led)

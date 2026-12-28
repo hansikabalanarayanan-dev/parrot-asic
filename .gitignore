@@ -8,3 +8,4 @@ formal/engine_*/
 fpga/synth.json
 fpga/routed.json
 test/bus.log
+test/*.fst.hier
