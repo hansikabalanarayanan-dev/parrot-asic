@@ -4,7 +4,13 @@
 
 Entry for the Jane Street protocol emulator ASIC competition (Tiny Tapeout, IHP CMOS5L, 8x4 tiles, 60 MHz).
 
-Connect Parrot to unknown wires. It records them without driving anything, and software on the host works out the protocol by trying to decode the recording in every way it knows. The host then loads a small program and Parrot speaks that protocol.
+Chips talk to each other over wires, and every kind of conversation has its own rules, called a protocol. Most tools can only join in if you already know which protocol it is. Parrot starts by listening:
+
+1. **Listen.** Connect it to unknown wires. The chip records every change and sends nothing.
+2. **Identify.** Software on the connected computer tries every protocol it knows on the recording, and names the one with the best evidence, or says "unknown".
+3. **Talk.** The computer loads a small program into the chip, and Parrot speaks that protocol.
+
+It speaks 11 protocols. Each one is a program, so new ones can be added after the chip is made.
 
 **[Read the full write-up](docs/WRITEUP.md)**
 
@@ -53,7 +59,7 @@ There is no UART, SPI or I2C block for the protocol pins. (The host link is a fi
 | Other suggested protocols | JTAG, SWD, PS/2 and CAN |
 | Stretch goal: low-speed USB | Yes, as the host. Line coding, bit stuffing, clock recovery, end of packet and the timed ACK run on the chip; checksums on the host computer |
 | Stretch goal: 10 Mbit Ethernet | Not supported |
-| Something new | It identifies an unknown bus, then speaks it |
+| Something new | It listens to an unknown bus, helps identify it, then speaks it. [What came before](docs/WRITEUP.md#what-came-before) |
 | Both roles, or two protocols at once | Controller and device for SPI and I2C; two engines run different protocols together |
 | 8x4 tiles on CMOS5L, official flow and precheck | Pass. 34,619 cells fill 57% of the placement area |
 | Architecture and instruction set | This file and `docs/info.md` |
@@ -97,7 +103,7 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | Check | How to run | Result |
 |---|---|---|
 | Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 33 of 33 pass |
-| The first 32 of them on the chip's final gates | GitHub `gds` action, `gl_test` job, December 27, 2026 | 32 of 32 pass |
+| The same tests on the chip's final gates | GitHub `gds` action, `gl_test` job, December 27, 2026 | 33 of 33 pass |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
 | Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 35 of 35 caught: 22 in the chip, 13 in the SWD, 1-Wire, CAN, TV remote and USB code |

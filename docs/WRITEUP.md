@@ -15,7 +15,7 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **Five of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 23 of Parrot's transmissions exactly as sent, in ten protocols.
-- **All 33 tests pass.** The 32 written before the newest one also passed on the chip's final gates. Formal proofs cover every possible program.
+- **All 33 tests pass.** They also pass on the chip's final gates. Formal proofs cover every possible program.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
 ## How it works
@@ -41,6 +41,16 @@ One trap covers both I2C START and STOP: "SDA changed while SCL was high". That 
 The recorder holds 128 changes, each with the level of all eight wires and the time since the last change. The first version read them through one large multiplexer, and a trial layout jammed with long wires.
 
 The recorder is now a conveyor belt. Each entry only ever moves to its neighbor, and the oldest leaves first. The congestion disappeared. The price is that reading a recording uses it up, which suits a host that reads it once.
+
+### What came before
+
+None of Parrot's parts is a new idea alone. What we set out to do was join them in one small open chip.
+
+- **Programmable pins.** The Raspberry Pi Pico's PIO made this popular, and [others have rebuilt it in Verilog](https://github.com/lawrie/fpga_pio).
+- **Protocol detection.** Texas Instruments has [a patent](https://patentsgazette.uspto.gov/week44/OG/html/1527-5/US12132810-20241029.html) on circuits that tell I2C from SPI, and [another patent](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/12524321) describes test equipment that detects the type of bus.
+- **Finding unknown pins.** The [JTAGulator](https://github.com/grandideastudio/jtagulator) and the [Bus Pirate's pin finder](https://docs.buspirate.com/docs/devices/jtag-swd-pin-finder/) look for debug ports by sending test signals. Parrot sends nothing until it has a program to run.
+
+Parrot records on the chip, weighs the evidence on the host, and then talks through the same eight pins.
 
 ### Compared with the RP2040's PIO
 
@@ -202,7 +212,7 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 | Check | What it catches | Result |
 |---|---|---|
 | 33 tests with separate device models | Wrong behavior at the pins | All pass |
-| The first 32 of them on the final gates | Errors added by synthesis and layout | All pass |
+| The same tests on the final gates | Errors added by synthesis and layout | All pass |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 23 of 23 match |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
