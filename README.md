@@ -2,7 +2,7 @@
 
 [![gds](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/gds.yaml/badge.svg)](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/gds.yaml) [![test](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/test.yaml/badge.svg)](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/test.yaml) [![docs](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/docs.yaml/badge.svg)](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/workflows/docs.yaml)
 
-Entry for the Jane Street protocol emulator ASIC competition (Tiny Tapeout, IHP CMOS5L, 8x4 tiles, 60 MHz).
+Parrot is my entry for the Jane Street protocol emulator ASIC competition (Tiny Tapeout, IHP CMOS5L, 8x4 tiles, 60 MHz).
 
 Chips talk to each other over wires, and every kind of conversation has its own rules, called a protocol. Most tools can only join in if you already know which protocol it is. Parrot starts by listening:
 
@@ -12,7 +12,9 @@ Chips talk to each other over wires, and every kind of conversation has its own 
 
 It speaks 11 protocols. Each one is a program, so new ones can be added after the chip is made.
 
-**[Read the full write-up](docs/WRITEUP.md)**
+I'm Hansika Balanarayanan. I lead this project and built its bench test. I directed Claude, an AI model, which wrote the design and code ([who did what](#who-did-what-and-ai-use)).
+
+**[Read my full write-up](docs/WRITEUP.md)**
 
 ![Parrot records two unknown wires, identifies I2C, then loads a program to speak it](docs/img/listen-identify-talk.png)
 
@@ -20,8 +22,8 @@ It speaks 11 protocols. Each one is a program, so new ones can be added after th
 - **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right. Later it learned USB: it names all 13 usable recordings of real low-speed devices, and finds D+ and D-.
 - **It learned five protocols after its layout was finished**: SWD, 1-Wire, CAN, TV remotes and low-speed USB. `git diff 26b9667 -- src` prints nothing.
 - **Other people's work checks it.** sigrok's decoders read everything it sends, and it reads real recordings of a USB mouse and four infrared remotes.
-- **Its listening half has been tried on real wires.** Hansika recorded a remote with an Elegoo Uno doing the recorder's job. The guesser named it NEC infrared and read all five buttons correctly. A second remote, with a code it had never been taught, fooled it; it knows that one now ([details](arduino/README.md)).
-- **The chip design itself has not run on real hardware yet.** Its results come from simulation, formal proof and the layout tools.
+- **I tried its listening half on real wires.** I recorded a remote with my Elegoo Uno doing the recorder's job. The guesser named it NEC infrared and read all five buttons correctly. My second remote, with a code it had never been taught, fooled it. It knows that one now ([details](arduino/README.md)).
+- **I haven't run the chip design itself on real hardware yet.** Its results come from simulation, formal proof and the layout tools.
 
 ## For judges
 | To see | Open |
@@ -111,7 +113,7 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
 | Guesser on simulated signals, with decoys | `cd tools && python3 evaluate.py 1000 9091` | see below |
 
-**Real devices.** The sigrok project's public recordings were split in half by device. Rules and guesser were committed (2a08efb) before the exam half was run once. On buses it had been taught, the guesser named 87 of 139 correctly (63%), said "unknown" to 37 and was wrong on 15. The guesser from before this study got 63 right (45%). On buses it was never taught, it correctly said "unknown" to 43 of 73. After fixing the bugs the exam found, which means it is no longer a blind test, the numbers are 93 of 139 and 40 of 60. Low-speed USB (13 of 13) and TV remotes (8 of 10) were taught last, with these recordings in view, and are scored apart. On the half used for learning it gets 348 of 369.
+**Real devices.** The guesser's exam uses the sigrok project's public recordings, split in half by device. Rules and guesser were committed (2a08efb) before the exam half was run once. On buses it had been taught, the guesser named 87 of 139 correctly (63%), said "unknown" to 37 and was wrong on 15. The guesser from before this study got 63 right (45%). On buses it was never taught, it correctly said "unknown" to 43 of 73. After fixing the bugs the exam found, which means it is no longer a blind test, the numbers are 93 of 139 and 40 of 60. Low-speed USB (13 of 13) and TV remotes (8 of 10) were taught last, with these recordings in view, and are scored apart. On the half used for learning it gets 348 of 369.
 
 **Simulated signals**, 1,000 per type (a seed not used while tuning), 4% jitter, noise spikes, filter on: UART, I2C, WS2812, PS/2, CAN and 1-Wire 100%, SPI without select 99.3%, SPI 97.8%, PWM 94.8%, SWD 88.3%. Signals it was never taught were called "unknown" 98.2-100% of the time. This simulator was written with the guesser, which is why it scores so much higher than real devices do.
 
@@ -119,7 +121,7 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 
 ## Known limits
 - On a real bus of a kind it was never taught, the guesser may give a wrong name instead of "unknown" (20 of 60 recordings).
-- Tested in simulation only, never on hardware.
+- The chip design has only been tested in simulation. My Elegoo test covers the listening idea and the guesser, not the chip.
 - Listening cannot tell which SPI data wire is MOSI and which is MISO.
 - Noisy SPI is less reliable at high speed: 97% right above 3 MHz, 99% below (3,000 simulated recordings).
 - 10 Mbit Ethernet is not supported. USB is low speed only, as the host; checksums are calculated on the host computer.
@@ -128,5 +130,9 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - The guesser does not recognise JTAG, full-speed USB, remote CAN frames, or 1-Wire at overdrive speed.
 
 ## Who did what, and AI use
-Hansika Balanarayanan leads the project: she chose the contest and set the goal, owns and set up the repository, and directed the AI sessions that built each part. She wired up the Elegoo listener, found and fixed its wiring faults, and made the recordings in `arduino/recordings/`. She asked for the FPGA prototype and for the comparison with other entries that led to the real-device exam. Claude (Anthropic) wrote the design, tools, programs, tests, proofs and documentation, and ran the simulations.
+**Me (Hansika Balanarayanan).** I lead the project. I chose the contest, set the goal, set up this repository and directed the AI sessions that built each part. I wired up the Elegoo listener, tracked down its wiring faults and made the recordings in `arduino/recordings/`. I also asked for something people could see and build, which led to the FPGA prototype, and for a comparison with other entries, which led to the real-device exam.
+
+**Claude (Anthropic).** Claude wrote the design, tools, programs, tests, proofs and documentation, including this README, and ran the simulations.
+
+One AI wrote both the design and its tests, so they could share the same mistake. That's why I put so much weight on outside checks: other people's recordings and decoders, planted bugs, proofs, and my own bench test.
 
