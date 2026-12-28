@@ -30,6 +30,8 @@ Parrot has two small programmable engines and a passive listener. A host loads p
 
 **I2S sound:** load `i2s` with a period of 60,000,000 / (64 x sample rate) and send 16-bit samples, high byte first, left then right. `docs/add-a-protocol.md` explains the program line by line.
 
+**DALI lighting:** load `dali_tx` on one engine with a period of 25,000 (half a bit at 60 MHz), and `dali_rx` on the other with a period of 781, a 32nd of that. To send a command, queue 1, then the address and command bytes, both passed through `flip()` in `tools/usb_packet.py`. The listener also hears Parrot's own command, so expect those two bytes first, then the lamp's answer if there is one. Wait for the answer before sending again.
+
 **Reading a recording:** stop listening, write 25, then read 384 bytes from 26. That is 128 entries of level, time high, time low, oldest first. Unused entries come first and read as 0. Reading uses the recording up.
 
 **Copying a signal nobody can name:** take one wire of a recording, pass `changes()` to `wire()` in `tools/copycat.py`, load `replay` with the tick it returns, start the engine, then send the bytes and keep the queue filled. If the "late" flag rises, the host was too slow. `infrared()` and `replay_ir` do the same for an infrared LED. Restart the engine for each signal.
@@ -74,4 +76,5 @@ Hold reset low, release it, then read address 00 and expect B2. Load a program f
 | TV remote | Infrared LED with a transistor to send, 3-pin 38 kHz receiver module to listen |
 | USB low speed | 15 kOhm from D+ and D- to ground (host side), 3.3 V levels, series resistors |
 | I2S sound | An I2S amplifier or audio converter that needs no separate master clock |
+| DALI | A DALI interface circuit with separate send and receive pins. The bus carries about 16 V: never connect it directly |
 | UART, SPI, JTAG, SWD at 3.3 V | Nothing |

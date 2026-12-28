@@ -11,11 +11,11 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 **Where it stands**
 
 - **The official Tiny Tapeout layout and precheck pass** at 60 MHz on 8x4 tiles.
-- **It speaks 12 protocols**, and none of them has its own block for these wires.
-- **Six of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
+- **It speaks 13 protocols**, and none of them has its own block for these wires.
+- **Seven of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
-- **Software we didn't write agrees with it.** The sigrok project's decoders read all 25 of Parrot's transmissions exactly as sent, in 11 protocols.
-- **All 36 tests pass.** Of the first 35, 34 also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
+- **Software we didn't write agrees with it.** The sigrok project's decoders read all 26 of Parrot's transmissions exactly as sent, in 12 protocols.
+- **All 37 tests pass.** Of the first 36, 35 also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
 - **If it can't name a signal, it can copy it.** In simulation it repeated 55 of 78 real signals it had never been taught, and flagged the other 23 as too fast.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
@@ -117,8 +117,11 @@ Two CAN nodes never have exactly the same clock. Here the trap is set to fire on
 | **TV remote (NEC)** | 42 send, 20 receive | 38 kHz light, "key held" repeats, 27 button presses from four real remotes |
 | **USB, low speed** | 41 send, 25 receive | Reads a device's descriptor and gives it an address; 77 real packets from a mouse and a device being set up |
 | **I2S sound** | 25 send | 16-bit stereo at 8,000 and 44,100 samples per second; a gap in the sound raises the "late" flag |
+| **DALI lighting** | 24 send, 24 receive | Dims a model lamp and reads its brightness back, with the lamp's clock 8% off |
 
-The six in bold are the real test of flexibility. They were written after the first official layout had passed, and no file in `src/` changed. I2S came last, and [a short guide](add-a-protocol.md) uses it to show how to add your own.
+The seven in bold are the real test of flexibility. They were written after the first official layout had passed, and no file in `src/` changed. [A short guide](add-a-protocol.md) uses I2S to show how to add your own.
+
+DALI came last. It is the two-wire bus that dims the lights in offices and schools, and it uses a code the other programs don't: **Manchester**, where every bit has a change in its middle. The listener restarts its count at each of those changes, so it could follow a lamp whose clock was 8% fast or slow. Sending a command and reading the lamp's answer takes both engines, one to talk and one to listen.
 
 The TV remote shows how far a program can stretch. Remotes flash their light 38,000 times a second and hide the data in the length of the pauses. One engine makes both the flashing and the pauses, on one pin. For the receiver, we played recordings of four real remotes into the simulated chip: a television's, a ceiling light's and two from our own bench. It read all 27 button presses.
 
@@ -232,17 +235,17 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 
 | Check | What it catches | Result |
 |---|---|---|
-| 36 tests with separate device models | Wrong behavior at the pins | All pass |
-| The first 35 on the final gates | Errors added by synthesis and layout | 34 pass, 1 skipped as too slow |
-| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 25 of 25 match |
+| 37 tests with separate device models | Wrong behavior at the pins | All pass |
+| The first 36 on the final gates | Errors added by synthesis and layout | 35 pass, 1 skipped as too slow |
+| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 26 of 26 match |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
-| Planted bugs | Weak tests | 40 of 40 caught, after new tests |
+| Planted bugs | Weak tests | 43 of 43 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.
 
-**Outside software gets a vote.** The decoders from sigrok, a widely used logic analyzer project, share no code with Parrot. They read its UART, SPI, I2C, WS2812, JTAG, SWD, 1-Wire, CAN, TV remote, USB and I2S signals and must recover exactly what was sent. If a tenth of any signal is frozen, the comparison fails, as it should. PS/2 is not included because Parrot only listens to it.
+**Outside software gets a vote.** The decoders from sigrok, a widely used logic analyzer project, share no code with Parrot. They read its UART, SPI, I2C, WS2812, JTAG, SWD, 1-Wire, CAN, TV remote, USB, I2S and DALI signals and must recover exactly what was sent. If a tenth of any signal is frozen, the comparison fails, as it should. PS/2 is not included because Parrot only listens to it.
 
 **The proofs cover every program.** They assume only that the host keeps the tick length fixed at two or more clocks. Then an engine never reads an empty queue or overfills a full one, `@` never fires early, a missed tick is always reported and never falsely, and a stopped engine drives nothing.
 
@@ -285,10 +288,11 @@ Every use needs a host to load the programs, and equipment at other voltages nee
 ## What it can't do
 
 - On a real bus of a kind it was never taught, the guesser may still give a wrong name instead of "unknown".
-- The guesser can't identify JTAG or I2S, although Parrot can speak both. It calls I2S "SPI". Full-speed USB is too fast for both.
+- The guesser can't identify JTAG, I2S or DALI, although Parrot can speak all three. It calls I2S "SPI". Full-speed USB is too fast to speak or identify.
 - 10 Mbit Ethernet is not supported. It leaves 3 clocks for each half bit, too few for a program on this engine.
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.
+- DALI needs an outside interface circuit, because its wires carry about 16 volts.
 - CAN needs an outside transceiver. Parrot doesn't acknowledge other nodes' frames or give way when two nodes start together.
 - Programs are lost at power-off, so the host loads them again.
 

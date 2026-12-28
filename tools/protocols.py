@@ -397,6 +397,65 @@ def can_rx(rx):
         ldi y 7
         jmp bit""", rx=rx)
 
+def dali_tx(tx):
+    """DALI, the two-wire bus for lights in buildings, sending side. tick = half a bit (416.7 us). Queue the number of bytes
+    minus one, then the bytes through usb_packet.flip(). Manchester code: a 1 is low then high, a 0 is high then low."""
+    return assemble("""
+        set tx 1
+   top: pull
+        mov y tx
+        pull
+        sync
+        @ set tx 0          ; the start bit is a 1
+        @ set tx 1
+  byte: mov rx tx
+        ldi x 7
+   bit: jmp rx0 one
+        @ set tx 1          ; a 0 falls in the middle of the bit
+        @ set tx 0
+        jmp next
+   one: @ set tx 0          ; a 1 rises there
+        @ set tx 1
+  next: in tx               ; move on to the next bit
+        jmp x-- bit
+        jmp y-- more
+        @ set tx 1          ; two stop bits, then the pause every device may count on:
+        ldi y 25            ; 26 half bits in all
+  rest: @ jmp y-- rest
+        jmp top
+  more: pull
+        jmp byte""", tx=tx)
+
+def dali_rx(rx):
+    """DALI listener. tick = 1/32 of half a bit, jpin = rx. Returns the bytes of every frame on the bus, first bit in bit 7:
+    two for a command, one for a lamp's answer. The middle of each bit always has an edge, and the count restarts there,
+    so clock differences never build up. The flag means a frame stopped inside a byte or the wire stayed low."""
+    return assemble("""
+   top: wait rx 1
+        wait rx 0
+        wait rx 1 sync      ; the middle of the start bit
+  byte: ldi x 7
+   bit: ldi y 47            ; one and a half half-bits later: the first half of the next bit
+     a: @ jmp y-- a
+        ldi y 31            ; its middle must follow within one half bit
+        jmp pin high
+   low: jmp pin mid
+        @ jmp y-- low
+        jmp bad
+  high: jmp !pin mid
+        @ jmp y-- high
+        ldi y 6             ; no edge, wire at rest: the frame is over. Was the last byte complete?
+   end: jmp x-- ok
+        jmp bad
+    ok: jmp y-- end
+        jmp top
+   mid: in rx msb           ; the second half is the bit itself
+        jmp x-- bit
+        push
+        jmp byte
+   bad: flag
+        jmp top""", rx=rx)
+
 def nec_tx(led):
     """TV remote (NEC infrared), driving an LED with its 38 kHz carrier. tick = half a carrier cycle,
     jpin = led. Queue the 4 bytes of a code; bit 0 goes first."""

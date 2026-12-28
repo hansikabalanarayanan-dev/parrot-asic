@@ -307,6 +307,56 @@ async def test_i2s_audio(dut):
         assert (await c.rd(2))[0] >> 4 & 1, "a gap in the sound was not reported"
         c.note("i2s", dict(sck=sck, ws=ws, sd=sd), [list(f) for f in frames])     # sigrok reports a word when the next one starts, so log that too
 
+async def dali_talk(c, dut, half, real):
+    from usb_packet import flip
+    tx, rx = rnd.sample(range(8), 2); me, other = rnd.sample(range(64), 2); lamp = dict(v=1, level=0, cut=None); heard, ends, begins = [], [], []
+    async def bus():                                        # the wire is low if anyone pulls it low
+        while True: c.drive(rx, c.bus(tx) & lamp["v"]); await ValueChange(dut.uio_in)
+    def pull(v): lamp["v"] = v; c.drive(rx, c.bus(tx) & v)
+    async def gear(own):                                    # own: this lamp's idea of half a bit
+        while True:
+            while c.bus(tx): await c.edge(tx, 0)
+            begins.append(now()); halves, v, t = [], 0, now()
+            while True:                                     # measure the time between edges until the wire rests
+                try: await with_timeout(c.edge(tx), max(1, round(2.5 * half)), "ns")
+                except SimTimeoutError: break
+                n = round((now() - t) / half); assert n in (1, 2) and abs((now() - t) / half - n) < .01, "pulse of the wrong length"
+                halves += [v] * n; v, t = c.bus(tx), now()
+            assert v == 1, "the wire must rest high"; halves += [1] * (len(halves) % 2); ends.append(t if halves[-2] else t + half)
+            pairs = list(zip(halves[::2], halves[1::2])); assert all(a != b for a, b in pairs) and pairs[0] == (0, 1), "not Manchester code"
+            bits = [b for _, b in pairs[1:]]; assert len(bits) == 16, bits; a, d = [int("".join(map(str, bits[i:i + 8])), 2) for i in (0, 8)]; heard.append((a, d))
+            if a >> 1 != me: continue
+            if not a & 1: lamp["level"] = d                 # last address bit 0: the second byte is a brightness
+            elif d == 0xA0:                                 # QUERY ACTUAL LEVEL
+                await ns(ends[-1] + (4 + rnd.uniform(7, 20)) * half - now())
+                for b in ([1] + [lamp["level"] >> i & 1 for i in range(7, -1, -1)])[:lamp["cut"]]: pull(1 - b); await ns(own); pull(b); await ns(own)
+                pull(1)
+    await c.load(0, P.dali_tx(tx), round(half / CLK_NS), 1 << tx); await c.load(1, P.dali_rx(rx), round(half / CLK_NS / 32), 0, rx)
+    c.drive(rx, 1); wire = cocotb.start_soon(bus()); await c.wr(1, 3); await ns(3 * half)
+    async def say(a, d, wait=50):                           # one frame, then everything heard until the bus has rested
+        await c.send(0, 1, *flip([a, d])); await ns((34 + 4 + wait) * half); n = (await c.rd(0x1D))[0] & 7; return await c.recv(1, n) if n else []
+    for own, level in ((1.08, rnd.randrange(256)),) if real else ((1.08, 0), (.92, 0xFF), (.92, 0x55)):
+        g = cocotb.start_soon(gear(own * half)); c.mark()
+        assert await say(me << 1, level) == [me << 1, level], "did not hear its own command"; assert lamp["level"] == level
+        assert await say(me << 1 | 1, 0xA0) == [me << 1 | 1, 0xA0, level], "wrong answer from the lamp"
+        if real: c.note("dali", dict(dali=rx), [me << 1, level, me << 1 | 1, 0xA0, level])
+        g.cancel()
+    if real: wire.cancel(); return
+    g = cocotb.start_soon(gear(half)); assert await say(other << 1 | 1, 0xA0) == [other << 1 | 1, 0xA0], "nobody has this address"
+    await c.send(0, 1, *flip([me << 1, 7])); await c.send(0, 1, *flip([me << 1, 9])); await ns(140 * half)      # two commands queued at once
+    assert await c.recv(1, 4) == [me << 1, 7, me << 1, 9] and lamp["level"] == 9 and begins[-1] - ends[-2] > 25.9 * half, "no pause between commands"
+    assert (await c.rd(2))[0] == 0, "late, or an error reported without a reason"
+    lamp["cut"] = 5; assert await say(me << 1 | 1, 0xA0) == [me << 1 | 1, 0xA0]; assert (await c.rd(2))[0] == 8, "a broken answer must raise the flag"
+    lamp["cut"] = None; assert await say(me << 1 | 1, 0xA0) == [me << 1 | 1, 0xA0, 9], "did not recover"
+    g.cancel(); wire.cancel()
+
+@cocotb.test()
+async def test_dali_lights(dut):
+    """DALI, the lighting bus in buildings. A model lamp with its own clock checks every pulse, dims, and answers questions;
+    another address must get silence. One command lasts 16 ms, so only the first exchange runs at the real speed and the rest
+    40 times faster (on gates, all of it)."""
+    for fast in (40,) if "yes" in (os.environ.get("GATES"), os.environ.get("FAST")) else (1, 40): await dali_talk(await boot(dut), dut, 1e9 / 2400 / fast, fast == 1)
+
 @cocotb.test()
 async def test_tv_remote(dut):
     """NEC infrared: one engine flashes an LED at 38 kHz, a model of a receiver module strips the carrier, the other engine decodes.
