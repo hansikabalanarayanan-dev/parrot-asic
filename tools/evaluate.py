@@ -149,6 +149,34 @@ def swd(r, j):
         for _ in range(r.randrange(2, 12)): clock(0)
         w.t += h * r.uniform(0, 30)
     return w, dict(clk=k, dio=d)
+def jtag(r, j):
+    """Debug probe and a chain of 1-3 chips: resets, instruction and data scans, idling, pauses. Every wire moves after the falling clock edge."""
+    k, m, i, o = pins(r, 4); h = 1 / r.uniform(50e3, 5e6) / 2; jj = min(j * h, 1.5e-8); a, b = [h * r.uniform(.03, .4) for _ in range(2)]; rest = r.randrange(2)
+    w = Wave(r, {k: 0, m: r.randrange(2), i: r.randrange(2), o: rest}); chips = [(r.randrange(4, 9), r.getrandbits(32) | 1) for _ in range(r.randrange(1, 4))]
+    def clock(tms, tdi=None, tdo=None):
+        w.set(k, 0, jj); w.t += min(a, b); first = [(m, tms), (i, tdi)] if a < b else [(o, tdo)]; second = [(o, tdo)] if a < b else [(m, tms), (i, tdi)]
+        for p, v in first:
+            if v is not None: w.set(p, v, jj)
+        w.t += abs(a - b)
+        for p, v in second:
+            if v is not None: w.set(p, v, jj)
+        w.t += h - max(a, b); w.set(k, 1, jj); w.t += h
+    def scan(ir, out, back):
+        for v in (1, 1, 0, 0) if ir else (1, 0, 0): clock(v, None, rest)
+        stop = r.randrange(1, len(out)) if r.random() < .15 else 0
+        for n, (x, y) in enumerate(zip(out, back), 1):
+            clock(int(n in (stop, len(out))), x, y)
+            if n == stop: [clock(v, None, rest) for v in [0] * r.randrange(1, 4) + [1, 0]]
+        clock(1, None, rest); [clock(0) for _ in range(r.randrange(1, 6))]
+    if r.random() < .5: [clock(1) for _ in range(r.randrange(5, 9))]; [clock(0) for _ in range(r.randrange(1, 4))]; ids = True
+    else: clock(0); ids = False
+    for n in range(r.randrange(3, 6)):
+        if n % 2 == ids:
+            bits = sum(x for x, _ in chips); scan(True, [r.randrange(2) for _ in range(bits)], [v for x, _ in chips for v in [1, 0] + [r.randrange(2) for _ in range(x - 2)]])
+        elif ids and not n: scan(False, [r.randrange(2)] * 32 * len(chips), [x >> v & 1 for _, x in chips for v in range(32)])
+        else: q = r.choice([8, 32, 32, 35]); scan(False, [r.randrange(2) for _ in range(q)], [r.randrange(2) for _ in range(q)])
+        w.t += h * r.choice([0, 0, r.uniform(0, 40)])
+    return w, dict(tck=k, tms=m, tdi=i, tdo=o)
 # --- decoys: never taught
 def d_encoder(r, j):
     """Turning knob (quadrature): two wires in step, like a clock and data."""
@@ -184,7 +212,7 @@ def d_can(r, j):
             if run == 5: v = 1 - v; w.set(p, v, j * T); w.t += T; run, last = 1, v
         w.set(p, 1); w.t += T; w.set(p, 0); w.t += T; w.set(p, 1); w.t += 12 * T
     return w, {}
-KINDS = dict(uart=uart, i2c=i2c, spi=spi, spi_no_cs=lambda r, j: spi(r, j, False), ws2812=ws, ps2=ps2, pwm=pwm, can=can, onewire=onewire, swd=swd,
+KINDS = dict(uart=uart, i2c=i2c, spi=spi, spi_no_cs=lambda r, j: spi(r, j, False), ws2812=ws, ps2=ps2, pwm=pwm, can=can, onewire=onewire, swd=swd, jtag=jtag,
              **{"decoy: random edges": d_noise, "decoy: Manchester": d_manchester, "decoy: damaged CAN": d_can, "decoy: TV remote": d_infrared, "decoy: turning knob": d_encoder})
 
 def wilson(k, n, z=1.96):
@@ -194,11 +222,12 @@ def run(n, seed, jit, glitch, filt):
     for name, f in KINDS.items():
         r = random.Random(f"{seed}{name}"); ok, seen = 0, Counter()
         for _ in range(n):
-            w, truth = f(r, jit); g = guess(w.capture(glitch, filt)); top = g[0]; want = "unknown" if "decoy" in name else name.split("_")[0]
+            w, truth = f(r, jit); c = w.capture(glitch, filt); g = guess(c); top = g[0]; want = "unknown" if "decoy" in name else name.split("_")[0]
             right = top["protocol"] == want
             if right and truth:
                 got = {**top["pins"], **({"mode": top["mode"]} if "mode" in truth else {})}
                 if isinstance(got.get("data"), list): got["data"] = sorted(got["data"])
+                if name == "jtag" and "tdi" not in got and truth["tdi"] not in c.active: del truth["tdi"]      # TDI never moved: nobody could name it
                 right = got == truth
             ok += right; seen["correct" if right else top["protocol"] + ("*" if top["protocol"] == want else "")] += 1
         table[name] = (ok, n, seen)

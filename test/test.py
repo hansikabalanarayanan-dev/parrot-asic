@@ -1051,6 +1051,67 @@ async def test_listen_then_talk_swd(dut):
     assert got == [0xA5 >> i & 1 for i in range(8)], got
     assert (out[0] >> 1, sum(b << 8 * i for i, b in enumerate(out[1:5])), out[5] & 1) == (1, ID, par); t.cancel()
 
+class JtagPort:
+    """A chip's debug port, written from the standard's state diagram: a 4-bit instruction register and a 32-bit ID.
+    TDO is driven only while shifting. After that a weak pull-up needs more than a clock to bring it back high, as on one real board."""
+    GO = {"TLR": ("RTI", "TLR"), "RTI": ("RTI", "SelDR"), "SelDR": ("CapDR", "SelIR"), "SelIR": ("CapIR", "TLR"),
+          **{a + r: (b + r, d + r) for r in ("DR", "IR") for a, b, d in (("Cap", "Sh", "E1"), ("Sh", "Sh", "E1"), ("E1", "Pau", "Upd"), ("Pau", "Pau", "E2"), ("E2", "Sh", "Upd"))},
+          "UpdDR": ("RTI", "SelDR"), "UpdIR": ("RTI", "SelDR")}
+    def __init__(s, c, tck, tms, tdi, tdo, ID, lag):
+        s.c, s.w, s.ID, s.lag, s.at, s.ir, s.sr, s.n = c, (tck, tms, tdi, tdo), ID, lag, "RTI", 0b1110, 0, 1; c.drive(tdo, 1); s.t = cocotb.start_soon(s.run())
+    async def run(s):
+        c = s.c; tck, tms, tdi, tdo = s.w
+        while True:
+            await c.edge(tck)
+            if c.bus(tck):
+                if s.at == "CapIR": s.sr, s.n = 0b0001, 4
+                if s.at == "CapDR": s.sr, s.n = (s.ID, 32) if s.ir == 0b1110 else (0, 1)         # any other instruction: bypass
+                if s.at in ("ShIR", "ShDR"): s.sr = s.sr >> 1 | c.bus(tdi) << s.n - 1
+                s.at = s.GO[s.at][c.bus(tms)]
+                if s.at == "UpdIR": s.ir = s.sr
+                if s.at == "TLR": s.ir = 0b1110
+            elif s.at in ("ShIR", "ShDR"): await ns(s.lag); c.drive(tdo, s.sr & 1)
+            elif s.at in ("E1IR", "E1DR"): cocotb.start_soon(s.drift())
+    async def drift(s):
+        await ns(9 * s.lag)
+        if s.at[:2] != "Sh": s.c.drive(s.w[3], 1)
+
+@cocotb.test()
+async def test_listen_then_talk_jtag(dut):
+    """Watch somebody else's probe read a chip's ID, name all four wires, then read the ID with Parrot's own JTAG program."""
+    c = await boot(dut); tck, tms, tdi, tdo = rnd.sample(range(8), 4); h = rnd.randrange(150, 600); ID = rnd.getrandbits(32) & ~0xFE | 0x77; chip = JtagPort(c, tck, tms, tdi, tdo, ID, .3 * h)
+    async def clock(m, d=None):
+        c.drive(tck, 0); await ns(.1 * h); c.drive(tms, m)
+        if d is not None: c.drive(tdi, d)
+        await ns(.9 * h); c.drive(tck, 1); await ns(h)
+    async def scan(path, bits):
+        for m in path: await clock(m)
+        for k, b in enumerate(bits): await clock(int(k == len(bits) - 1), b)
+        for m in (1, 0): await clock(m)
+        c.drive(tck, 0); await ns(h)
+    for p in (tck, tms, tdi): c.drive(p, 0)
+    await ns(500); word = [rnd.randrange(2) for _ in range(14)] + [0, 1]
+    first = await c.listen(lambda: scan([1] * 6 + [0, 1, 0, 0], [1] * 8 + [0] * 24))
+    async def second():                                      # choose bypass, then push 16 bits through it, twice
+        for _ in range(2): await scan([1, 1, 0, 0], [1] * 4); await scan([1, 0, 0], word)
+    second = await c.listen(second); g = guess(first, second); dut._log.info(f"unknown wires -> {g}"); g = g[0]
+    assert g["protocol"] == "jtag" and g["pins"] == dict(tck=tck, tms=tms, tdi=tdi, tdo=tdo) and abs(g["half_period"] * CLK_NS / h - 1) < .06
+    assert guess(first)[0]["ids"] == [ID] and guess(first)[0]["data"] == [dict(register="DR", bits=32, tdo=ID, tdi=0xFF)]
+    whole = sum(b << i for i, b in enumerate(word)); assert guess(second)[0]["data"][:2] == [dict(register="IR", bits=4, tdo=1, tdi=15), dict(register="DR", bits=16, tdo=whole << 1 & 65535, tdi=whole)]
+    for p in (tck, tms, tdi): c.drive(p, None)               # the other probe is unplugged; Parrot takes its place
+    w = g["pins"]; await c.load(0, P.jtag(w["tck"], w["tms"], w["tdi"], w["tdo"]), g["half_period"], 1 << tck | 1 << tms | 1 << tdi); await c.wr(1, 1); r = []
+    for cmd, b in ((0, 0b01011111), (1, 0), (1, 0), (1, 0), (1, 0), (2, 0)): await c.send(0, cmd, b); r += await c.recv(0)
+    assert sum(b << 8 * i for i, b in enumerate(r[1:])) >> 1 & 0xFFFFFFFF == ID, r; chip.t.cancel()
+    # The closest lookalike: reading an SPI memory without seeing its select wire. These are the bits of a real one (sigrok project, Fidelix
+    # FM25Q32), which the first version of the JTAG rules got wrong. The second read has a command that walks through whole scans.
+    for ask, answer in ((0x03001000, "110100100000100000000000010001"), (0x0B26E000, "001001111100011001000000011111")):
+        c.drive(tdo, None); c.drive(tms, None); c.drive(tdi, None); k, o, i = rnd.sample(range(8), 3); bits = f"{ask:032b}" + "0" * len(answer); back = "1" * 32 + answer
+        c.drive(tck, None); c.drive(k, 0); c.drive(o, 0); c.drive(i, 1); await ns(500)
+        async def read():
+            for a, b in zip(bits, back): c.drive(o, int(a)); c.drive(i, int(b)); await ns(h); c.drive(k, 1); await ns(h); c.drive(k, 0)
+        g = guess(await c.listen(read)); dut._log.info(f"SPI memory -> {g}"); assert [x["protocol"] for x in g] == ["spi"] and g[0]["pins"]["sck"] == k
+        for p in (k, o, i): c.drive(p, None)
+
 @cocotb.test()
 async def test_can_reader_rejects_any_flipped_bit(dut):
     """Host tool only: flip each bit of a frame in turn, stuff bits included. None may be accepted."""

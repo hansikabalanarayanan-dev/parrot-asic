@@ -365,6 +365,81 @@ def _swd(c, clk, dio):
         ok = [t for t, hi in side if hi == edge]; ev += _steady(c, clk, ok) * len(ok) - 2 * (len(side) - len(ok))
     yield _result("swd", ev - PENALTY * bad - 2, dict(clk=clk, dio=dio), half_period=round(median(w for w, _ in c.pulses(clk))), data=out)
 
+# JTAG's state machine: state -> (next state if TMS is 0, next if TMS is 1, how likely a host is to send TMS = 1 there)
+TAP = {"reset": ("idle", "reset", .85), "idle": ("idle", "DR?", .3), "DR?": ("DR load", "IR?", .5), "IR?": ("IR load", "reset", .02)}
+for _r in ("DR", "IR"):
+    TAP |= {f"{_r} load": (f"{_r} shift", f"{_r} exit", .03), f"{_r} shift": (f"{_r} shift", f"{_r} exit", .03), f"{_r} exit": (f"{_r} pause", f"{_r} update", .9),
+            f"{_r} pause": (f"{_r} pause", f"{_r} exit2", .3), f"{_r} exit2": (f"{_r} shift", f"{_r} update", .5), f"{_r} update": ("idle", "DR?", .4)}
+
+def try_jtag(c, tck, tms, rest):
+    """Debug and test port. TMS steers a state machine, and the chip's answer (TDO) may only move while that machine is shifting."""
+    if not _ticks(c, tck): return
+    rise = [t for t, v in c.edges[tck] if v]; m = [c.level(tms, t - .5) for t in rise]; n = len(m)
+    flips = sum(a != b for a, b in zip(m, m[1:])); r = (flips + 1) / (n + 1)
+    moves = {d: _phase(c, tck, d) for d in (tms, *rest)}; wrong = {d: sum(hi for *_, hi in x) for d, x in moves.items()}
+    if n < 12 or flips < 3 or wrong[tms] > max(1, .1 * len(moves[tms])): return     # wires move while the clock is low
+    ce = [t for t, _ in c.edges[tck]]; half = median(b - a for a, b in zip(ce, ce[1:])); cut = [i for i in range(1, len(ce)) if ce[i] - ce[i - 1] > 4 * half]
+    runs = [b - a for a, b in zip([0] + cut, cut + ([] if c.full else [len(ce)]))]; spi = sum(3 if k % 16 == 0 else -2 for k in runs)     # bursts of whole bytes: more like SPI
+    resting = {d: sum(0 < (i := bisect(ce, t + 2)) < len(ce) and ce[i] - ce[i - 1] > 2.5 * half for t, *_ in x) for d, x in moves.items()}       # an SPI select moves between bursts
+    walks = []
+    for start in TAP:                                       # the machine's first state is unknown: try them all. Clocks usually rest in "idle"
+        s, path, luck = start, [], (-1 if start == "idle" else -5) - max(-4, spi)
+        for i, b in enumerate(m):                           # does TMS walk like a host, or change at random as often as this wire does?
+            path.append(s); q = TAP[s][2]
+            luck += log2(q if b else 1 - q) - (log2(r if b != m[i - 1] else 1 - r) if i else -1); s = TAP[s][b]
+        walks.append((luck, path))
+    val = {d: [c.level(d, t - .5) for t in rise] for d in rest}
+    for luck, path in walks:
+        if luck > max(0, max(walks)[0] - 6): yield from _jtag(c, tck, tms, [d for d in rest if 2 * resting[d] <= len(moves[d])], luck, path, val, moves, wrong)
+
+def _jtag(c, tck, tms, rest, luck, path, val, moves, wrong):
+    n = len(path); shift = [s.endswith("shift") for s in path]
+    if sum(shift) < 4 or all(shift): return
+    may = [a or b for a, b in zip(shift, [False] + shift)]  # leaving the shift state may still move the data wires
+    def obeys(d):
+        """Evidence that a wire moves only while the machine is shifting. After a scan the chip lets go of TDO, and a weak
+        pull-up may take a few clocks to bring it back to rest: one such move between two scans is fine."""
+        busy, calm, bad, free = [], 0, 0, False
+        for a, b, k in zip(val[d], val[d][1:], may[1:]):
+            if k: busy.append(a != b); free = True
+            elif a == b: calm += 1
+            elif free: free = False
+            else: bad += 1
+        if not sum(busy) or not calm: return -99
+        return calm * -log2(1 - (sum(busy) + 1) / (len(busy) + 2)) - PENALTY * bad
+    def timing(d):
+        ok = [t for t, _, hi in moves[d] if not hi]; return _steady(c, tck, ok) * len(ok) - 2 * wrong[d]
+    ce = [t for t, _ in c.edges[tck]]; delay = {d: median(t - ce[max(0, bisect(ce, t + 2) - 1)] for t, *_ in x) for d, x in moves.items() if x}
+    scans = [i for i in range(n) if shift[i] and i and path[i - 1].endswith("load")]
+    def bits(v, i):
+        k = i
+        while k < n and shift[k]: k += 1
+        return k - i, sum(b << j for j, b in enumerate(v[i:k]))
+    for tdo in rest:
+        ev, v = obeys(tdo), val[tdo]
+        for i in scans:                                     # the standard makes every instruction scan answer 1, then 0
+            if path[i] == "IR shift" and i + 1 < n and shift[i + 1]: ev += 2 if v[i:i + 2] == [1, 0] else -PENALTY
+        fresh = bool(scans) and path[scans[0]] == "DR shift" and path[:scans[0]].count("reset") > 4      # reset by at least five 1s: every chip now offers its ID
+        if fresh: ev += 1 if v[scans[0]] else -PENALTY / 2                                           # ... and an ID starts with a 1
+        proof = luck + ev
+        # An SPI memory's command, address and answer can walk through data scans by accident. So proof also takes an instruction scan
+        # with the right answer, or an ID after a reset.
+        sure = proof >= MIN_BITS and (fresh and v[scans[0]] or any(path[i] == "IR shift" and v[i:i + 2] == [1, 0] and not all(shift[i:]) for i in scans))
+        if ev <= 0 or proof <= 0: continue
+        # the host may move TDI at other times too, so all it has to show is good timing, and some use while shifting
+        for tdi in [None] + [d for d in rest if d != tdo and len(moves[d]) > 1 and wrong[d] <= .1 * len(moves[d]) and any(a != b and k for a, b, k in zip(val[d][1:], val[d], may[1:]))]:
+            out = []
+            for i in scans:
+                k, x = bits(v, i); out.append(dict(register=path[i][:2], bits=k, tdo=x, **({} if tdi is None else {"tdi": bits(val[tdi], i)[1]})))
+            ids = []                                        # after a reset, the first data scan reads the ID of every chip in the chain
+            if fresh:
+                x, k = out[0]["tdo"], out[0]["bits"]
+                while k >= 32 and x & 1 and x & 0xFFFFFFFF != 0xFFFFFFFF: ids.append(x & 0xFFFFFFFF); x >>= 32; k -= 32
+            yield _result("jtag", proof + sum(timing(d) for d in (tms, tdo, tdi) if d is not None)
+                          - (tdi is not None and abs(delay[tdi] - delay[tms]) > abs(delay[tdo] - delay[tms])),     # one host moves TMS and TDI together
+                          dict(tck=tck, tms=tms, tdo=tdo, **({} if tdi is None else {"tdi": tdi})), half_period=round(median(w for w, _ in c.pulses(tck))),
+                          data=out if sure else [], ids=ids, partial=not sure)
+
 def try_usb(c, dp, dm):
     """Low-speed USB: two wires that swap together, both low at the end of a packet. SYNC pattern, packet type and
     checksums do the work. (Full speed is 5 clocks per bit at 60 MHz: too fast to time this way.)"""
@@ -418,7 +493,9 @@ def hypotheses(c, pins):
         for f in (try_uart, try_ws2812, try_pwm, try_can, try_onewire, try_nec): yield from f(c, p)
     for a, b in permutations(pins, 2):
         yield from try_i2c(c, a, b); yield from try_ps2(c, a, b); yield from try_usb(c, a, b)
-        if len(c.edges[a]) >= 24: yield from try_swd(c, a, b)
+        if len(c.edges[a]) >= 24:
+            yield from try_swd(c, a, b)
+            if len(pins) > 2 and len(c.edges[a]) > 2 * len(c.edges[b]): yield from try_jtag(c, a, b, [p for p in pins if p not in (a, b)])
         if len(c.edges[a]) >= 16:
             yield from try_spi(c, a, [b])
             for d in pins:

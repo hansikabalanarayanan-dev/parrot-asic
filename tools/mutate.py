@@ -47,6 +47,10 @@ BUGS = [  # file, original text, broken text
     ("tools/protocols.py", "   bit: ldi y 47 ", "   bit: ldi y 20 "),
     ("tools/protocols.py", "        ldi y 6             ; no edge", "        ldi y 2             ; no edge"),
     ("tools/copycat.py", "k = max(1, round(t / tick) - done)", "k = max(1, round(n / tick) - 1)"),
+    ("tools/guesser.py", "== [1, 0] else -PENALTY", "== [0, 1] else -PENALTY"),
+    ("tools/guesser.py", '.count("reset") > 4 ', '.count("reset") > 40 '),
+    ("tools/guesser.py", "elif free: free = False", "elif free: bad += 1"),
+    ("tools/guesser.py", "sure = proof >= MIN_BITS and (", "sure = proof >= MIN_BITS and (True or "),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]
