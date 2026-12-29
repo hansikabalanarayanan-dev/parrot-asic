@@ -8,7 +8,7 @@ from cocotb.triggers import ClockCycles, Event, FallingEdge, First, RisingEdge, 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import copycat
 import protocols as P
-from guesser import Capture, guess
+from guesser import Capture, guess, investigate
 from parrot_asm import assemble
 
 CLK_NS, CLK_HZ = 16.666, 60_000_000
@@ -79,9 +79,9 @@ class Chip:
             await ValueChange(s.d.uio_in); await ns(.001); new = s.bus(p)
             if new != old and v in (None, new): return
             old = new
-    async def listen(s, traffic, quiet=0, filt=0):
+    async def listen(s, traffic, quiet=0, filt=0, wires=255):
         """Record while the traffic happens, then hand the recording to the guesser."""
-        await s.wr(1, 0); await s.wr(0x20, 255, quiet, filt); await s.wr(1, 0x0C); await traffic()
+        await s.wr(1, 0); await s.wr(0x20, wires, quiet, filt); await s.wr(1, 0x0C); await traffic()
         n, level0 = await s.rd(0x23, 2); await s.wr(1, 0); await s.wr(0x25, 0)
         b = await s.rd(0x26, 3 * 128); assert not any(b[:3 * (128 - n)]); b = b[3 * (128 - n):]     # oldest first, after empty slots
         return Capture(level0, [(b[i], b[i + 1] << 8 | b[i + 2]) for i in range(0, 3 * n, 3)], CLK_HZ)
@@ -1111,6 +1111,63 @@ async def test_listen_then_talk_jtag(dut):
             for a, b in zip(bits, back): c.drive(o, int(a)); c.drive(i, int(b)); await ns(h); c.drive(k, 1); await ns(h); c.drive(k, 0)
         g = guess(await c.listen(read)); dut._log.info(f"SPI memory -> {g}"); assert [x["protocol"] for x in g] == ["spi"] and g[0]["pins"]["sck"] == k
         for p in (k, o, i): c.drive(p, None)
+
+class Player:
+    """Somebody else's music player: three I2S wires that never rest. The clock's low half carries every change."""
+    def __init__(s, c, pins, h, sizes, sound):
+        s.c, s.pins, s.h, s.sizes, s.sound, s.at, s.said = c, pins, h, sizes, sound, 0, []; s.t = cocotb.start_soon(s.run())
+    async def run(s):
+        c = s.c; sck, ws, sd = s.pins; carry = n = 0
+        for p in s.pins: c.drive(p, 0)
+        while True:
+            side = n & 1; size = s.sizes[side]; v = s.sound(n); bits = [carry] + [v >> 15 - i & 1 if i < 16 else 0 for i in range(size)]      # one clock late, then padding
+            for s.at, b in enumerate(bits[:size]):
+                c.drive(sck, 0); await ns(.2 * s.h); c.drive(sd, b)
+                if not s.at: c.drive(ws, side)
+                await ns(.8 * s.h); c.drive(sck, 1); await ns(s.h)
+            carry = bits[size]; n += 1; s.said.append(("right" if side else "left", v << size - 16))
+    def stop(s):
+        s.t.cancel(); [s.c.drive(p, None) for p in s.pins]
+
+@cocotb.test()
+async def test_listen_then_talk_i2s(dut):
+    """Overhear a music player, name its three wires, then unplug it and play sound with Parrot."""
+    c = await boot(dut); tone = [0x5555 ^ 1 << rnd.randrange(16) ^ 1 << rnd.randrange(16) for _ in range(64)]; pins = rnd.sample(range(8), 3); names = dict(zip(("sck", "ws", "sd"), pins)); h = 1e9 / 128 / rnd.choice([32000, 44100, 48000])
+    # Words of 32 clocks: starting just after a swap, a full recording shows only one more. The host has to look again, with fewer wires.
+    p = Player(c, pins, h, (32, 32), lambda n: tone[n % 64]); have, asked = {}, []
+    class Ask(Exception): pass
+    def record(mask, slow):
+        if (mask, slow) not in have: raise Ask(mask, slow)
+        return [Capture(*x) for x in have[mask, slow]]
+    async def wait():
+        if not asked:
+            while p.at != 26: await ns(h)
+            await c.wr(1, 0x0C)                              # start again: the write takes about ten sound clocks
+        await ns(150 * h)
+    while True:
+        try: g = investigate(record); break
+        except Ask as a:                                     # the guesser wants a recording: let the chip make it, then think again
+            mask, slow = a.args; assert slow == 1; r = await c.listen(wait, wires=mask); have[mask, slow] = [(r.level0, r.log, CLK_HZ)]; asked.append(mask)
+    dut._log.info(f"unknown wires -> {g} after recordings {asked}")
+    first = Capture(*have[255, 1][0]); assert len(first.edges[pins[1]]) == 1 and guess(first)[0]["protocol"] == "spi", "this recording was meant to be too short"
+    assert len(g) == 1 and g[0]["protocol"] == "i2s" and g[0]["pins"] == names and g[0]["word"] == 32 and abs(g[0]["rate"] * 128 * h / 1e9 - 1) < .005, g
+    p.stop()
+    # Words of 16 clocks: one recording is enough, and every whole sample in it must be read correctly.
+    await ns(500); p = Player(c, pins, 2 * h, (16, 16), lambda n: tone[n % 64]); await ns(70 * h); r = await c.listen(lambda: ns(300 * h)); g = guess(r)[0]; p.stop()
+    assert g["protocol"] == "i2s" and g["pins"] == names and g["word"] == 16 and len(g["data"]) >= 2, g
+    assert any(p.said[i:i + len(g["data"])] == g["data"] for i in range(len(p.said))), (g["data"], p.said)
+    # Sides of 16 and 20 clocks are no sound format, whatever else they are.
+    await ns(500); p = Player(c, pins, h, (16, 20), lambda n: 1); await ns(70 * h); r = await c.listen(lambda: ns(300 * h)); p.stop(); assert "i2s" not in [x["protocol"] for x in guess(r)]
+    # Parrot takes the player's place, on the wires and at the speed it worked out.
+    w = g["pins"]; sound = [rnd.randrange(65536) for _ in range(6)]; todo = [b for v in sound for b in (v >> 8, v & 255)]; rises = []
+    await c.wr(1, 0); await c.load(0, P.i2s(w["sck"], w["ws"], w["sd"]), g["half_period"], sum(1 << q for q in pins)); await c.wr(1, 1)
+    async def ear():
+        while True:
+            await c.edge(pins[0])
+            if c.bus(pins[0]): rises.append((c.bus(pins[1]), c.bus(pins[2])))
+    t = cocotb.start_soon(ear()); await c.send(0, *todo); await ns(80 * 2 * 2 * h); t.cancel()
+    swaps = [i for i in range(1, len(rises)) if rises[i][0] != rises[i - 1][0]]; assert [b - a for a, b in zip(swaps, swaps[1:])][:5] == [16] * 5, swaps
+    heard = [sum(rises[i + 1 + j][1] << 15 - j for j in range(16)) for i in swaps if i + 17 <= len(rises)]; assert heard[:6] == sound or heard[:5] == sound[1:], (heard, sound)
 
 @cocotb.test()
 async def test_can_reader_rejects_any_flipped_bit(dut):

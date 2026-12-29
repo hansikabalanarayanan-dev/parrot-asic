@@ -440,6 +440,51 @@ def _jtag(c, tck, tms, rest, luck, path, val, moves, wrong):
                           dict(tck=tck, tms=tms, tdo=tdo, **({} if tdi is None else {"tdi": tdi})), half_period=round(median(w for w, _ in c.pulses(tck))),
                           data=out if sure else [], ids=ids, partial=not sure)
 
+def try_i2s(c, sck, ws, rest):
+    """As recorded, or with a few noise marks on the clock and the word select repaired. Every repair costs evidence."""
+    if len(c.edges[sck]) < 32: return
+    keep = c.edges[sck], c.edges[ws]; e, fixes = _mended(c, sck)
+    if len(e) < 32: return
+    T = 2 * median(b[0] - a[0] for a, b in zip(e, e[1:])); w = []
+    for x in keep[1]:
+        if w and x[0] - w[-1][0] < 4 * T: w.pop(); fixes += 1           # no side of a sound sample is this short
+        else: w.append(x)
+    if fixes <= 6:
+        c.edges[sck], c.edges[ws] = e, w
+        for r in _i2s(c, sck, ws, rest): r["bits"] = round(r["bits"] - fixes, 1); yield r
+        c.edges[sck], c.edges[ws] = keep
+
+def _i2s(c, sck, ws, rest):
+    """Digital sound. The clock never rests, and the word-select wire swaps sides every 16, 24 or 32 clocks, for as long as
+    anyone listens. The data starts one clock after each swap."""
+    rise = [t for t, v in c.edges[sck] if v]; w = [b - a for a, b in zip(rise, rise[1:])]; at = [t for t, _ in c.edges[ws]]
+    if len(w) < 16 or not at: return
+    m = median(w)
+    if sum(abs(x - m) <= .35 * m for x in w) < .9 * len(w): return
+    T = (rise[-1] - rise[0]) / sum(max(1, round(x / m)) for x in w); n = (c.end - rise[0]) / T; f = len(at)
+    turns = [(b - a) / T for a, b in zip(at, at[1:])]; ends = (at[0] - rise[0]) / T, (c.end - at[-1]) / T
+    size = next((k for k in (16, 24, 32) if all(abs(x - k) < .5 for x in turns) and max(ends) < k + 1), None)
+    if size is None: return
+    luck = 0
+    if turns:                                               # against a data wire that changes at random, as often as this one does
+        r = (f + 1) / (n + 2); luck = -f * log2(r) - (n - f) * log2(1 - r) - log2(3 * 2 * size)       # 3 sizes, and any starting point
+        luck += n / 16                                      # SPI hosts often rest after a byte or two
+        rate = c.hz / T / size / 2; luck += 2 * any(abs(rate / x - 1) < .02 for k in (8000, 11025, 12000) for x in (k, 2 * k, 4 * k, 8 * k, 16 * k))
+    move = {d: _phase(c, sck, d) for d in (ws, *rest)}; bad = {d: sum(hi for *_, hi in x) for d, x in move.items()}
+    fine = [d for d in rest if len(move[d]) > 1 and bad[d] <= .08 * len(move[d])]
+    if bad[ws] > .08 * f: return                            # everything moves while the clock is low
+    def timing(d):
+        ok = [t for t, _, hi in move[d] if not hi]; return _steady(c, sck, ok) * len(ok) - 2 * bad[d]
+    def words(d):
+        out = []
+        for t, side in c.edges[ws]:
+            i = bisect(rise, t); x = rise[i + 1:i + 1 + size]           # the first clock after the swap still belongs to the old word
+            if len(x) == size and abs((x[-1] - x[0]) / T - size + 1) < .5: out.append(("right" if side else "left", sum(c.level(d, q - .5) << size - 1 - j for j, q in enumerate(x))))
+        return out
+    for sd in [[d] for d in fine] + [[a, b] for a in fine for b in fine if a < b] if rest else [[]]:         # two data wires: sound in and sound out
+        yield _result("i2s", luck + sum(timing(d) for d in (ws, *sd)) - 2, dict(sck=sck, ws=ws, **({"sd": sd[0] if len(sd) == 1 else sd} if sd else {})), word=size, half_period=round(T / 2),
+                      rate=round(c.hz / T / size / 2), data=words(sd[0]) if len(sd) == 1 else {d: words(d) for d in sd}, partial=luck < MIN_BITS)
+
 def try_usb(c, dp, dm):
     """Low-speed USB: two wires that swap together, both low at the end of a packet. SYNC pattern, packet type and
     checksums do the work. (Full speed is 5 clocks per bit at 60 MHz: too fast to time this way.)"""
@@ -495,7 +540,8 @@ def hypotheses(c, pins):
         yield from try_i2c(c, a, b); yield from try_ps2(c, a, b); yield from try_usb(c, a, b)
         if len(c.edges[a]) >= 24:
             yield from try_swd(c, a, b)
-            if len(pins) > 2 and len(c.edges[a]) > 2 * len(c.edges[b]): yield from try_jtag(c, a, b, [p for p in pins if p not in (a, b)])
+            if len(pins) > 2 and len(c.edges[a]) > 2 * len(c.edges[b]):
+                rest = [p for p in pins if p not in (a, b)]; yield from try_jtag(c, a, b, rest); yield from try_i2s(c, a, b, rest)
         if len(c.edges[a]) >= 16:
             yield from try_spi(c, a, [b])
             for d in pins:
@@ -547,11 +593,31 @@ def guess(*caps):
     if left or not out: out.append(dict(protocol="unknown", bits=0, pins=dict(wires=left)))
     return out
 
+def _sound(record, r, first, wires):
+    """I2S swaps sides so rarely that a full recording may show it once, and then it looks like SPI. Record the clock with one other
+    wire at a time: without the data there is room for several swaps."""
+    sck, data = r["pins"]["sck"], r["pins"]["data"]
+    for p in wires:
+        if p == sck or data == [p]: continue
+        for c in record(1 << sck | 1 << p, 1):
+            proof = max((q for q in try_i2s(c.deglitched(), sck, p, []) if not q["partial"]), key=lambda q: q["bits"], default=None)
+            if not proof: continue
+            sd = [d for d in data if d != p]; seen = [q for c in first for q in try_i2s(c, sck, p, sd) if q["pins"].get("sd") in (sd, sd[0])]
+            return {**proof, "pins": dict(sck=sck, ws=p, sd=sd[0] if len(sd) == 1 else sd), "data": max((q["data"] for q in seen), key=len, default=[])}
+    return r
+
 def investigate(record, wires=0xFF, slow=10):
     """What a host does with a live bus. record(mask, slowdown) returns a few recordings of the wires in mask, made with
     Parrot's clock divided by slowdown. Look at everything first; look again at whatever is still unexplained:
     each wire alone (a busy neighbour can fill the recorder), and with a slower clock if the pauses overflow the timer."""
     first = record(wires, 1); out = guess(*first)
+    for i, r in enumerate(out):
+        if r["protocol"] == "spi" and "cs" not in r["pins"]:
+            named = {q for x in out if x is not r and x["protocol"] != "unknown" for v in x["pins"].values() for q in (v if isinstance(v, list) else [v])}
+            out[i] = r = _sound(record, r, first, [p for p in range(8) if wires >> p & 1 and p not in named])
+            for x in out:
+                if x["protocol"] == "unknown" and r["protocol"] == "i2s": x["pins"]["wires"] = [p for p in x["pins"]["wires"] if p != r["pins"]["ws"]]
+    out = [r for r in out if r["protocol"] != "unknown" or r["pins"]["wires"]]
     for div in (1, slow):
         todo = [p for r in out if r["protocol"] == "unknown" for p in r["pins"]["wires"]]
         if not todo: break

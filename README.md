@@ -17,7 +17,7 @@ It speaks 13 protocols. Each one is a program, so new ones can be added after th
 ![Parrot records two unknown wires, identifies I2C, then loads a program to speak it](docs/img/listen-identify-talk.png)
 
 ## In short
-- **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right. Later it learned USB: it names all 13 usable recordings of real low-speed devices, and finds D+ and D-. Now it also finds JTAG debug ports and tells the four wires apart, though on two unseen boards it managed only 2 of 8 ([why](docs/WRITEUP.md#finding-a-debug-port)).
+- **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right. Later it learned USB: it names all 13 usable recordings of real low-speed devices, and finds D+ and D-. Now it also finds JTAG debug ports and tells the four wires apart, though on two unseen boards it managed only 2 of 8 ([why](docs/WRITEUP.md#finding-a-debug-port)). The latest addition is I2S sound: it named all three wires of the one real recording available, which played no part in teaching it.
 - **If it can't name a signal, it can copy it.** In simulation it heard 78 real signals it was never taught, from humidity sensors to model trains, and repeated 55 of them, every change within a quarter of a microsecond. The other 23 were too fast, and the chip flagged every one.
 - **It learned seven protocols after its layout was finished**: SWD, 1-Wire, CAN, TV remotes, low-speed USB, I2S sound and DALI lighting. `git diff 26b9667 -- src` prints nothing.
 - **Other people's work checks it.** sigrok's decoders read everything it sends, and it reads real recordings of a USB mouse and four infrared remotes.
@@ -108,11 +108,11 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 ## Verification
 | Check | How to run | Result |
 |---|---|---|
-| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 38 of 38 pass |
-| The first 37 of them (all but listening to JTAG) on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 28, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52391926088) | 36 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Four others run in a shorter form |
+| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 39 of 39 pass |
+| The first 38 of them (all but listening to I2S) on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52447552428) | 37 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Four others run in a shorter form |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
-| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 47 of 47 caught: 22 in the chip, 25 in the programs and host tools |
+| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 50 of 50 caught: 22 in the chip, 28 in the programs and host tools |
 | Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 26 of 26 match, 12 protocols |
 | Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
 | Guesser on simulated signals, with decoys | `cd tools && python3 evaluate.py 1000 9091` | see below |
@@ -121,7 +121,9 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 
 **JTAG** came last, and got its own small exam. The guesser learned it from ten recordings of two devices and names all ten. Two other boards were kept unseen and run once: 2 of 8 right, 6 wrong. After one fix it is 4 of 8, no longer blind. These files have only one or two samples per clock pulse, too few for the main exam's rules. Every JTAG answer on these real recordings named each wire correctly.
 
-**Simulated signals**, 1,000 per type (a seed not used while tuning), 4% jitter, noise spikes, filter on: UART, I2C, WS2812, PS/2, CAN and 1-Wire 100%, SPI without select 99.3%, SPI 97.8%, PWM 94.8%, SWD 88.3%, JTAG 82.8% (95.6% without the noise spikes). Signals it was never taught were called "unknown" 98.2-100% of the time. This simulator was written with the guesser, which is why it scores so much higher than real devices do.
+**I2S sound** was taught from the standard and simulation only. The library has one usable I2S recording, from one device. It played no part in the teaching and was run once, after the guesser was finished: right, all three wires. One recording is a good sign, not a score. No other answer in the library changed.
+
+**Simulated signals**, 1,000 per type (a seed not used while tuning), 4% jitter, noise spikes, filter on: UART, I2C, WS2812, PS/2, CAN and 1-Wire 100%, SPI without select 99.3%, SPI 97.8%, PWM 94.8%, SWD 88.3%, JTAG 82.8% (95.6% without the noise spikes), I2S 78.1%. I2S often needs a second recording, and the host tool asks for one by itself: then it is 98.1%. Signals it was never taught were called "unknown" 98.2-100% of the time. This simulator was written with the guesser, which is why it scores so much higher than real devices do.
 
 Bug planting found gaps in the tests (jump conditions, full buffers, one pin guard, the noise filter, illegal CAN bit patterns). New tests now cover them.
 
@@ -136,7 +138,8 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - CAN needs an outside transceiver chip. Parrot does not acknowledge other nodes' frames or back off when two nodes start together, and at 500 kbit/s the host link must run near its top speed to keep the queue filled.
 - One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
 - JTAG needs a clean recording that shows a chip's ID or an instruction. Without one, the guesser usually says "SPI". If TDI and TDO start alike, it can swap them.
-- The guesser does not recognise two-wire cJTAG, I2S (it calls it SPI), DALI, full-speed USB, remote CAN frames, or 1-Wire at overdrive speed.
+- I2S has close relatives that start the data one clock earlier or carry more than two channels. The guesser does not tell the first kind apart, so its samples would be off by one bit, and it was not taught the second.
+- The guesser does not recognise two-wire cJTAG, DALI, full-speed USB, remote CAN frames, or 1-Wire at overdrive speed.
 
 ## Who did what, and AI use
 **Me (Hansika Balanarayanan).** I lead the project. I chose the contest, set the goal, set up this repository and directed the AI sessions that built each part. I wired up the Elegoo listener, tracked down its wiring faults and made the recordings in `arduino/recordings/`. I also asked for something people could see and build, which led to the FPGA prototype, and for a comparison with other entries, which led to the real-device exam.

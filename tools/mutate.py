@@ -51,6 +51,9 @@ BUGS = [  # file, original text, broken text
     ("tools/guesser.py", '.count("reset") > 4 ', '.count("reset") > 40 '),
     ("tools/guesser.py", "elif free: free = False", "elif free: bad += 1"),
     ("tools/guesser.py", "sure = proof >= MIN_BITS and (", "sure = proof >= MIN_BITS and (True or "),
+    ("tools/guesser.py", "x = rise[i + 1:i + 1 + size] ", "x = rise[i:i + size] "),
+    ("tools/guesser.py", "all(abs(x - k) < .5 for x in turns)", "any(abs(x - k) < .5 for x in turns)"),
+    ("tools/guesser.py", "out[i] = r = _sound(record, r, first, [", "out[i] = r = (lambda *_: r)(record, r, first, ["),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]

@@ -3,8 +3,8 @@ edge jitter and glitches, plus decoys it was never taught (it should answer "unk
 Usage: python3 evaluate.py [trials per protocol] [seed]"""
 import random, sys
 from collections import Counter, defaultdict
-from math import sqrt
-from guesser import Capture, guess
+from math import pi, sin, sqrt
+from guesser import Capture, guess, investigate
 HZ = 60_000_000
 
 class Wave:
@@ -177,6 +177,21 @@ def jtag(r, j):
         else: q = r.choice([8, 32, 32, 35]); scan(False, [r.randrange(2) for _ in range(q)], [r.randrange(2) for _ in range(q)])
         w.t += h * r.choice([0, 0, r.uniform(0, 40)])
     return w, dict(tck=k, tms=m, tdi=i, tdo=o)
+def i2s(r, j, sides=8):
+    """Sound already playing when the recording starts: a tone plus noise, loud or quiet, 16 to 24 bits deep, padded with zeros."""
+    k, s, d = pins(r, 3); size = r.choice([16, 24, 32, 32]); fs = r.choice([8000, 11025, 16000, 22050, 32000, 44100, 48000, 96000] if size < 32 else [8000, 16000, 32000, 44100, 48000])
+    h = 1 / (fs * r.uniform(.99, 1.01)) / size / 4; jj = min(j * h, 1.5e-8); deep = r.choice([x for x in (16, 20, 24) if x <= size]); lag = h * r.uniform(.03, .4)
+    w = Wave(r, {k: 0, s: r.randrange(2), d: 0}); loud = 2 ** (deep - 1) * 10 ** r.uniform(-3, -.05); f = r.uniform(50, 3000) / fs; skip = r.randrange(size); side = w.lv[s]; last = 0
+    for n in range(sides):
+        v = round(loud * (.8 * sin(2 * pi * f * (n // 2) + side) + .2 * r.uniform(-1, 1))) & (1 << deep) - 1; word = v << size - deep
+        for i in range(size):                                # clock 0 still carries the last bit of the word before; the swap comes with it
+            b = last if i == 0 else word >> size - i & 1
+            if n or i >= skip:
+                w.set(k, 0, jj); w.t += lag; w.set(d, b, jj)
+                if i == 0: w.set(s, side, jj)
+                w.t += h - lag; w.set(k, 1, jj); w.t += h
+        last = word & 1; side = 1 - side
+    return w, dict(sck=k, ws=s, sd=d)
 # --- decoys: never taught
 def d_encoder(r, j):
     """Turning knob (quadrature): two wires in step, like a clock and data."""
@@ -212,7 +227,7 @@ def d_can(r, j):
             if run == 5: v = 1 - v; w.set(p, v, j * T); w.t += T; run, last = 1, v
         w.set(p, 1); w.t += T; w.set(p, 0); w.t += T; w.set(p, 1); w.t += 12 * T
     return w, {}
-KINDS = dict(uart=uart, i2c=i2c, spi=spi, spi_no_cs=lambda r, j: spi(r, j, False), ws2812=ws, ps2=ps2, pwm=pwm, can=can, onewire=onewire, swd=swd, jtag=jtag,
+KINDS = dict(uart=uart, i2c=i2c, spi=spi, spi_no_cs=lambda r, j: spi(r, j, False), ws2812=ws, ps2=ps2, pwm=pwm, can=can, onewire=onewire, swd=swd, jtag=jtag, i2s=i2s,
              **{"decoy: random edges": d_noise, "decoy: Manchester": d_manchester, "decoy: damaged CAN": d_can, "decoy: TV remote": d_infrared, "decoy: turning knob": d_encoder})
 
 def wilson(k, n, z=1.96):
@@ -232,9 +247,24 @@ def run(n, seed, jit, glitch, filt):
             ok += right; seen["correct" if right else top["protocol"] + ("*" if top["protocol"] == want else "")] += 1
         table[name] = (ok, n, seen)
     return table
+def listen_again(n, seed, jit, glitch, filt):
+    """I2S on a live bus: the host may record as often as it likes, starting at any moment, with any choice of wires. -> how often is it right?"""
+    r = random.Random(f"{seed}again"); ok = 0
+    for _ in range(n):
+        w, truth = i2s(r, jit, 60); ev = sorted(w.ev)
+        def record(mask, slow):
+            a = r.uniform(0, .6 * ev[-1][0]); part = Wave(r, {p: v for p, v in w.idle.items() if mask >> p & 1})
+            for t, p, v in ev:
+                if p in part.idle and t < a: part.idle[p] = v
+                elif p in part.idle and len(part.ev) < 400: part.ev.append((t - a + 1e-6, p, v))
+            if len(part.ev) < 16: return []                  # a quiet wire
+            c = part.capture(glitch, filt); c.hz = HZ // slow; return [c]
+        g = investigate(record); ok += g[0]["protocol"] == "i2s" and g[0]["pins"] == truth
+    return ok
 if __name__ == "__main__":
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 300; seed = sys.argv[2] if len(sys.argv) > 2 else "1"
     for title, a in (("clean", (0, 0, 1)), ("jitter 4%", (.04, 0, 1)), ("jitter 4% + glitches, filter off", (.04, .05, 1)), ("jitter 4% + glitches, filter 4", (.04, .05, 4))):
         print(f"\n{title}  (n={n} each; * = right protocol, wrong wires or mode)")
         for k, (ok, m, seen) in run(n, seed, *a).items():
             lo, hi = wilson(ok, m); print(f"  {k:22s} {100*ok/m:5.1f}%  95% CI {100*lo:.0f}-{100*hi:.0f}%   " + ", ".join(f"{x} {c}" for x, c in seen.most_common() if x != "correct"))
+        print(f"  i2s, when the host may listen again: {100 * listen_again(n, seed, *a) / n:.1f}%")

@@ -16,6 +16,8 @@ Rules (committed before the exam half was ever run):
 - JTAG was taught later, from one STM32 board and one EJTAG recording (learning half). Its two exam boards were run once,
   after the guesser was finished. Nearly all these files have only 1 or 2 samples per clock pulse, so the rule above is
   lifted for JTAG alone. "wires" counts the answers that also put the right name on every wire.
+- I2S was taught later still, from the standard and evaluate.py only. The library has one usable I2S recording, in the exam half.
+  It was run once, after the guesser was finished: right.
 """
 import configparser, hashlib, re, sys, zipfile
 from collections import Counter, defaultdict
@@ -24,15 +26,15 @@ import numpy as np
 from guesser import Capture, investigate
 HZ = 60_000_000
 TAUGHT = ("uart", "i2c", "spi", "ps2", "can", "onewire", "swd", "pwm", "ws2812")
-LATER = ("usb", "nec", "jtag")                                      # taught after the exam, with these recordings in view: scored apart, never a blind result
+LATER = ("usb", "nec", "jtag", "i2s")                               # taught after the exam: scored apart. For usb and nec these recordings were in view, so never a blind result
 # folder prefix -> what is on the wires; the longest match counts
 LABELS = {**{k: k for k in TAUGHT}, "avr_isp": "spi", "dmx512": "uart", "arm_trace": "uart", "lens_mounts": "uart", "usb/hid/serial": "uart",
           "rfid/em4100/rdm630": "uart", "rfid/em4102/rdm630": "uart", "rfid/fk4100/rdm630": "uart", "led/ws281": "ws2812", "led/ws2801": "spi",
           "led/5050rgbset_led_strip": "relative", "display/ssd1306/ssd1306-i2c": "i2c", "display/ssd1306/ssd1306-spi": "spi", "display/st7735": "spi", "sdcard/spi_mode": "spi", "nfc/st25r39xx": "spi",
-          "ir/nec": "nec", "jtag": "jtag", "jtag/cjtag": "relative", "usb/hid/mouse/logitech_rx250": "usb", "usb/hid/keyboard_mouse_combo": "usb", "usb/setup/usb_reset_and_setup_lowspeed": "usb",
+          "ir/nec": "nec", "jtag": "jtag", "jtag/cjtag": "relative", "i2s": "i2s", "usb/hid/mouse/logitech_rx250": "usb", "usb/hid/keyboard_mouse_combo": "usb", "usb/setup/usb_reset_and_setup_lowspeed": "usb",
           "misc/1mhz_clock": "pwm", "misc/square_wave": "pwm"}
 # clock + data buses that are close relatives of SPI or I2C: calling them that is neither clearly right nor clearly wrong
-for k in ("mdio microwire dac mouse_sensors caliper sle44xx avr_pdi i2s tdm_audio aud vfd led/hub75 display xy2-100 signature sht7x "
+for k in ("mdio microwire dac mouse_sensors caliper sle44xx avr_pdi tdm_audio aud vfd led/hub75 display xy2-100 signature sht7x "
           "nonstandard_eeproms ac97 jtag lpc").split(): LABELS.setdefault(k, "relative")
 
 def label(rel):

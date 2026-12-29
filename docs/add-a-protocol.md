@@ -91,6 +91,6 @@ If the [sigrok](https://sigrok.org/wiki/Protocol_decoders) project has a decoder
 - **Speed:** a tick needs at least 2 clocks, and in practice as many as the longest gap in your program.
 - **Size:** 64 instructions per engine. Two engines can share a job, as USB does.
 - **Data:** each engine has a 4-byte queue in each direction. The host must keep up: 44,100 stereo samples per second is 176,400 bytes per second.
-- **Not yet:** speaking a protocol doesn't teach the guesser to recognise it. That is a separate step in [`tools/guesser.py`](../tools/guesser.py). It currently takes I2S for SPI, a close relative.
+- **Not yet:** speaking a protocol doesn't teach the guesser to recognise it. That is a separate step in [`tools/guesser.py`](../tools/guesser.py). For I2S it came a day later, as `try_i2s`: until then the guesser took it for SPI, a close relative.
 
 I2S has been tested in simulation, at 8,000 and 44,100 samples per second. It has not played through a real speaker.

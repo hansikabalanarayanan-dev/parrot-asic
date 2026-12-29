@@ -15,7 +15,7 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **Seven of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 26 of Parrot's transmissions exactly as sent, in 12 protocols.
-- **All 38 tests pass.** Of the first 37, 36 also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
+- **All 39 tests pass.** Of the first 38, 37 also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
 - **If it can't name a signal, it can copy it.** In simulation it repeated 55 of 78 real signals it had never been taught, and flagged the other 23 as too fast.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
@@ -150,7 +150,7 @@ The guesser treats this as a question of evidence. Every protocol it knows is a 
 - **An answer needs at least 10 bits.** If the checks were independent, luck would get there less than once in 1,000 tries.
 - **Below that, it says "unknown".** A wrong answer costs more time than no answer.
 
-It runs on the host, so it can keep learning after the chip is made. CAN, 1-Wire and SWD were added that way, and later USB, TV remotes and JTAG.
+It runs on the host, so it can keep learning after the chip is made. CAN, 1-Wire and SWD were added that way, and later USB, TV remotes, JTAG and I2S sound.
 
 USB is the clearest case. Given two unknown wires, the guesser finds which is D+, takes the packets apart and checks their checksums. It named all 13 usable recordings of real low-speed devices, and 8 of 10 real TV remotes. We had those recordings while writing it, so this is not a blind result. Full-speed USB is too fast for Parrot to time, and it stays "unknown".
 
@@ -169,6 +169,18 @@ We taught it with ten recordings of two devices, and it names all ten. Two other
 On real recordings, every time it said JTAG, all four wires were right. A memory chip's read command is the closest lookalike: an early version called a real one JTAG, so the rules now ask for proof that SPI rarely gives by accident. In simulation, about one in a thousand still slips through.
 
 In simulation, the chip listens to a stranger's debug probe on four random wires, the guesser names them, and Parrot takes the probe's place and reads the same ID.
+
+### Overhearing music
+
+I2S carries sound to small amplifiers. Parrot could already speak it, but the guesser called it SPI, because both have a clock and data.
+
+The difference is rhythm. One I2S wire swaps between left and right after every 16, 24 or 32 clocks, and the clock never rests. That swap is so slow that a full recording may show it only once, and once proves nothing. So the host looks again, recording just the clock and one other wire. Without the data there is room for several swaps.
+
+- **In simulation**, one noisy recording is enough 78.1% of the time. When the host may look again, it is right 98.1% of the time.
+- **On a real device: 1 of 1, blind.** We wrote this from the standard and our simulator. The sigrok library has a single usable I2S recording, which we ran once, at the end. It named all three wires. That is encouraging, but it is one device.
+- **Nothing else moved.** Every other answer on the library stayed the same.
+
+In simulation, the chip overhears a stranger's music player, the guesser names its three wires and reads the samples, and Parrot takes over and plays its own.
 
 ### When it can't name a signal, it copies it
 
@@ -189,7 +201,7 @@ Copying is not understanding. Many devices check a counter or a password that ch
 
 ### The exam we didn't write
 
-In our own simulator the guesser looks excellent: eight of eleven signal types score above 97%. But that simulator was built alongside the guesser, so the two can share blind spots.
+In our own simulator the guesser looks excellent: eight of twelve signal types score above 97%. But that simulator was built alongside the guesser, so the two can share blind spots.
 
 So we gave it a harder exam. The [sigrok project](https://sigrok.org) keeps a public library of logic analyzer recordings: thermometers, memory chips, game controllers, stage lights, motor drivers. We replayed them exactly as Parrot would record them, with 60 MHz time stamps, 128 changes and the same timer limit.
 
@@ -233,11 +245,13 @@ This tests the recorder's idea and the guesser on real wires, with two remotes a
 
 ### Under controlled noise
 
-![Accuracy in simulation: eight of eleven signal types score above 97 percent, PWM 94.8 percent, SWD 88.3 percent, JTAG lowest at 82.8 percent](img/guesser-accuracy.png)
+![Accuracy in simulation: eight of twelve signal types score above 97 percent, PWM 94.8 percent, SWD 88.3 percent, JTAG 82.8 percent, I2S lowest at 78.1 percent](img/guesser-accuracy.png)
 
 *1,000 simulated recordings per signal type, using a random seed kept out of tuning, with 4% timing jitter, noise spikes and the chip's noise filter on. Black marks show 95% confidence intervals.*
 
-The two debug ports are the weak spots here. One noise spike in a short recording can hide a clock pulse. For SWD the guesser then usually says "unknown"; for JTAG it may mix up the two data wires or say SPI. Without the spikes, JTAG scores 95.6%. Recording again is the fix.
+I2S scores lowest because each test here gets a single recording. With a second look it reaches 98.1%.
+
+The two debug ports are the other weak spots. One noise spike in a short recording can hide a clock pulse. For SWD the guesser then usually says "unknown"; for JTAG it may mix up the two data wires or say SPI. Without the spikes, JTAG scores 95.6%. Recording again is the fix.
 
 ### What earlier mistakes taught it
 
@@ -251,12 +265,12 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 
 | Check | What it catches | Result |
 |---|---|---|
-| 38 tests with separate device models | Wrong behavior at the pins | All pass |
-| The first 37 on the final gates | Errors added by synthesis and layout | 36 pass, 1 skipped as too slow |
+| 39 tests with separate device models | Wrong behavior at the pins | All pass |
+| The first 38 on the final gates | Errors added by synthesis and layout | 37 pass, 1 skipped as too slow |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 26 of 26 match |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
-| Planted bugs | Weak tests | 47 of 47 caught, after new tests |
+| Planted bugs | Weak tests | 50 of 50 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.
@@ -306,7 +320,7 @@ Every use needs a host to load the programs, and equipment at other voltages nee
 ## What it can't do
 
 - On a real bus of a kind it was never taught, the guesser may still give a wrong name instead of "unknown".
-- The guesser can't identify I2S or DALI, although Parrot can speak both. It calls I2S "SPI". JTAG needs a clean recording that shows a chip's ID or an instruction. Full-speed USB is too fast to speak or identify.
+- The guesser can't identify DALI, although Parrot can speak it. It doesn't tell I2S from a close relative that starts the data one clock earlier, which would shift the samples by one bit. JTAG needs a clean recording that shows a chip's ID or an instruction. Full-speed USB is too fast to speak or identify.
 - 10 Mbit Ethernet is not supported. It leaves 3 clocks for each half bit, too few for a program on this engine.
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.
