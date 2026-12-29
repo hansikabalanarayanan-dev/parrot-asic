@@ -36,3 +36,14 @@ API void spi(uint32_t n) {                      // n bytes of buf out, answers b
     buf[k] = r; }
   run(6); ui = 2; run(12);
 }
+API void select(uint32_t on) { if (on) { ui = 0; run(6); } else { run(6); ui = 2; run(12); } }     // the two ends of a long write, and
+API void shift(uint32_t n) {                                                                     // bytes in between, at the fastest clock (chip / 8)
+  for (uint32_t k = 0; k < n; k++) for (int i = 7; i >= 0; i--) { ui = (buf[k] >> i & 1) << 2; run(4); ui |= 1; run(4); ui &= ~1u; }
+}
+API void stream(uint32_t n, uint32_t every) {   // one long write at the fastest clock (chip / 8), then one byte every so many clocks
+  ui = 0; run(6);
+  for (uint32_t k = 0; k < n; k++) {
+    for (int i = 7; i >= 0; i--) { ui = (buf[k] >> i & 1) << 2; run(4); ui |= 1; run(4); ui &= ~1u; }
+    if (k > 3 && every > 64) run(every - 64); }
+  run(6); ui = 2; run(12);
+}

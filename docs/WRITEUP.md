@@ -14,8 +14,9 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **It speaks 13 protocols**, and none of them has its own block for these wires.
 - **Seven of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
+- **It passed an exam it wasn't built for.** 35 more protocols, chosen by a published rule, with new programs and no change to the chip. This is sending only, in simulation.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 26 of Parrot's transmissions exactly as sent, in 12 protocols.
-- **All 39 tests pass.** Of the first 38, 37 also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
+- **All 40 tests pass.** Of the first 38, 37 also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
 - **If it can't name a signal, it can copy it.** In simulation it repeated 55 of 78 real signals it had never been taught, and flagged the other 23 as too fast.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
@@ -141,6 +142,20 @@ In the test, Parrot resets a model device whose clock is 1.2% off, reads its des
 
 The host computer still calculates the checksums. The queued ACK goes out even if the device's data was damaged, so the host has to check it and ask again. Parrot plays the host here, not the device.
 
+### Ethernet, three clocks at a time
+
+We first wrote that 10 Mbit Ethernet was out of reach. It leaves three clocks for each half bit, and we thought that was too few. It turned out to be just enough to send.
+
+Every half bit is one instruction that waits for the tick, which leaves room for two more. The program uses those gaps to count bits, count bytes and fetch the next one. The harder limit is the host. Its link delivers a byte every 64 clocks and Ethernet uses one every 48, so the queue runs dry after 16 bytes in a row. The program therefore makes everything it can by itself: the preamble, the broadcast address and the zeros that fill a short frame. The host only sends its own address, the type, up to 7 bytes of message and the check sum, with 0.4 microseconds of slack.
+
+In simulation, 300 of 300 random frames arrived whole at a separate receiver, and Wireshark called every check sum good. It cannot receive Ethernet.
+
+### 35 protocols nobody planned for
+
+Any design looks flexible on the protocols its makers picked. So we wrote down a rule and published it before writing a single program: Parrot must send every protocol that the sigrok project can read on eight wires or fewer, apart from those it already spoke. That left 35, from HDMI remote control and stage lighting to car networks, radio tags and Morse code.
+
+All 35 pass. sigrok's decoders read 3,500 random messages, 100 for each protocol, exactly as sent, and the chip did not change. It took corrections to get there: about half passed the first time. For 18 of them the chip makes the clock, bit code and framing itself. For the other 17 the host works out the levels and the chip supplies the exact timing. The exam covers sending in simulation, not receiving, and not real devices. [The rule, the list and the limits are here](https://github.com/hansikabalanarayanan-dev/parrot-asic/blob/main/docs/EXAM.md).
+
 ## Working out an unknown protocol
 
 The guesser treats this as a question of evidence. Every protocol it knows is a hypothesis, tried on every sensible choice of wires, and each one has to *decode* the recording.
@@ -265,9 +280,10 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 
 | Check | What it catches | Result |
 |---|---|---|
-| 39 tests with separate device models | Wrong behavior at the pins | All pass |
+| 40 tests with separate device models | Wrong behavior at the pins | All pass |
 | The first 38 on the final gates | Errors added by synthesis and layout | 37 pass, 1 skipped as too slow |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 26 of 26 match |
+| 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
 | Planted bugs | Weak tests | 50 of 50 caught, after new tests |
@@ -321,7 +337,7 @@ Every use needs a host to load the programs, and equipment at other voltages nee
 
 - On a real bus of a kind it was never taught, the guesser may still give a wrong name instead of "unknown".
 - The guesser can't identify DALI, although Parrot can speak it. It doesn't tell I2S from a close relative that starts the data one clock earlier, which would shift the samples by one bit. JTAG needs a clean recording that shows a chip's ID or an instruction. Full-speed USB is too fast to speak or identify.
-- 10 Mbit Ethernet is not supported. It leaves 3 clocks for each half bit, too few for a program on this engine.
+- 10 Mbit Ethernet is send only: one short broadcast frame at a time, on one wire, so it needs an outside driver. It does not send the pulses that keep a real port awake.
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.
 - DALI needs an outside interface circuit, because its wires carry about 16 volts.
@@ -344,6 +360,7 @@ One AI wrote both the design and its tests, which is exactly the situation where
 | Proofs | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` |
 | Planted bugs | `python3 tools/mutate.py` |
 | Guesser, simulated | `cd tools && python3 evaluate.py 1000 9091` |
+| 35 surprise protocols | `pip install wasmtime numpy`, then `python3 test/exam/exam.py 20` |
 | Guesser, real devices | `git clone https://github.com/sigrokproject/sigrok-dumps`, then `python3 tools/evaluate_real.py sigrok-dumps exam` |
 
 The tests need Icarus Verilog and `test/requirements.txt`. The sigrok check is explained in `test/sigrok_check.py`, the FPGA in `fpga/README.md`, registers and instructions in `docs/info.md`, and adding a protocol in `docs/add-a-protocol.md`.

@@ -41,6 +41,13 @@ jobs:
       - name: Compare the browser page's chip with the Verilog, clock by clock
         run: for s in 1 3 5; do node demo/chip/check.js $s || exit 1; done
 
+      - name: The surprise-protocol exam and Ethernet, read by sigrok and Wireshark
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
+          pip install wasmtime numpy
+          python3 test/exam/exam.py 3 -v
+          python3 test/exam/ethernet_check.py 100
+
       - name: Test Summary
         uses: test-summary/action@v2.6
         with:

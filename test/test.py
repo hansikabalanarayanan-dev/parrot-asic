@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Parrot tests. The outside devices are written independently of the chip's programs."""
-import json, os, random, sys
+import json, os, random, sys, zlib
 from pathlib import Path
 import cocotb, cocotb.utils
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, Event, FallingEdge, First, RisingEdge, SimTimeoutError, Timer, ValueChange, with_timeout
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-import copycat
+import copycat, ethernet
 import protocols as P
 from guesser import Capture, guess, investigate
 from parrot_asm import assemble
@@ -306,6 +306,35 @@ async def test_i2s_audio(dut):
         await c.send(0, 1, 2); await ns(20 * 2 * half)          # the sound had a gap: the chip must say so
         assert (await c.rd(2))[0] >> 4 & 1, "a gap in the sound was not reported"
         c.note("i2s", dict(sck=sck, ws=ws, sd=sd), [list(f) for f in frames])     # sigrok reports a word when the next one starts, so log that too
+
+async def eth_send(c, pin, f, middle, pad):
+    """One frame, with the host's link at its fastest: chip clock / 8. The host only knows when it started the engine. -> [(clock, level)]"""
+    data, due, log = ethernet.host_bytes(f, middle), ethernet.due(middle, pad), []; slow, c.half = c.half, 4 * CLK_NS
+    async def watch():
+        old = None
+        while True:
+            v = c.bus(pin)
+            if v != old: log.append((now() / CLK_NS, v)); old = v
+            await ValueChange(c.d.uio_in); await ns(.001)
+    async def byte(b):
+        for i in range(7, -1, -1): c.pin(2, b >> i & 1); await ns(c.half); c.pin(0, 1); await ns(c.half); c.pin(0, 0)
+    w = cocotb.start_soon(watch()); await c.wr(1, 1); t0 = now() / CLK_NS - 12
+    c.pin(1, 0); await ns(c.half); await byte(0x93)
+    for k, b in enumerate(data):
+        wait = t0 + due[k - 4] + 6 - 56 - now() / CLK_NS if k > 3 else 0
+        if wait > 0: await ns(wait * CLK_NS)
+        await byte(b)
+    await ns(c.half); c.pin(1, 1); await ns(max(0, t0 + 78 * 48 - now() / CLK_NS) * CLK_NS + 1000); w.cancel(); c.half = slow; return log
+
+@cocotb.test()
+async def test_ethernet_frame(dut):
+    """10 Mbit Ethernet: short broadcast frames. The receiver knows only the standard: preamble, Manchester code, check sum."""
+    c = await boot(dut)
+    for n in (7,) if os.environ.get("GATES") == "yes" else (7, 1, 4):
+        pin = rnd.randrange(8); src = [2] + [rnd.randrange(256) for _ in range(5)]; f, middle, pad = ethernet.frame(src, 0x88B5, [rnd.randrange(256) for _ in range(n)])
+        await c.wr(1, 0); await c.load(0, P.eth_tx(pin, middle, pad), 3, 1 << pin); log = await eth_send(c, pin, f, middle, pad)
+        got, error = ethernet.receive(log); assert got == f and len(got) == 64 and zlib.crc32(got) == 0x2144DF1C, got.hex()      # what a right frame always gives
+        assert error < 5 and not (await c.rd(2))[0] >> 4 & 1
 
 async def dali_talk(c, dut, half, real):
     from usb_packet import flip

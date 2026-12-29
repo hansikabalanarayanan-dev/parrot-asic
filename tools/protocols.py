@@ -613,6 +613,67 @@ def usb_reset(dp, dm):
         set dm 0
         halt""", dp=dp, dm=dm)
 
+def eth_tx(w, middle, pad):
+    """10 Mbit Ethernet: one short broadcast frame, send only. tick = 3 clocks at 60 MHz (half a bit, Manchester code).
+    The program makes the preamble, the broadcast address and 'pad' zero bytes. The host sends the 'middle' bytes (its own address,
+    the type, the message), then the 4 check bytes, all inverted, low bit first. The host's link is slower than Ethernet, so the
+    queue runs dry after 16 bytes in a row: middle <= 16. tools/ethernet.py makes the bytes."""
+    data = lambda n, k: f"""
+    b{k}: @ out w               ; first half: the bit upside down
+        @ set w t             ; second half: the bit
+        jmp x-- b{k}
+        @ out w               ; the byte's last bit
+        ldi x 6
+        jmp y-- m{k}
+        @ set w t"""
+    more = lambda k: f"""
+    m{k}: @ set w t
+        pull
+        jmp b{k}"""
+    return assemble(f"""
+        set w 0
+        ldi y 30
+        sync
+     a: @ set w 0             ; preamble: 1 0 1 0 ...
+        @ set w 1
+        @ nop
+        @ set w 0
+        jmp y-- a
+        @ set w 0             ; and 1 1: the frame starts
+        @ set w 1
+        @ set w 0
+        ldi y 46
+        @ set w 1
+     f: @ set w 0             ; to everyone: 48 ones
+        @ set w 1
+        jmp y-- f
+        @ set w 0
+        ldi x 6
+        ldi y {middle - 1}
+        @ set w 1
+        pull
+        {data(middle, 1)}
+        ldi y {4 * pad - 2}
+     z: @ set w 1             ; zeros up to the shortest legal frame, two bits each time round
+        @ set w 0
+        @ set w 1
+        @ set w 0
+        jmp y-- z
+        @ set w 1
+        @ set w 0
+        @ set w 1
+        ldi y 3
+        @ set w 0
+        pull
+        {data(4, 2)}
+        ldi y 5               ; the end: 300 ns high, then rest
+     e: @ set w 1
+        jmp y-- e
+        @ set w 0
+     h: jmp h
+        {more(1)}
+        {more(2)}""", w=w)
+
 def replay(w, idle=1):
     """Say again what the recorder heard on one wire, whatever it was: every change at its own moment. Bytes and tick come from
     tools/copycat.py: two per change, high first, for the number of ticks to wait minus one. 65,536 ticks at most.
