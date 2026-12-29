@@ -217,11 +217,11 @@ Recordings from a library are still someone else's. So Hansika made our own. She
 
 The guesser was not changed for this. It named every press as NEC infrared, and the numbers it read, 12, 24, 94, 8 and 28, are the published codes for those five buttons. The same recordings, played into the simulated chip, came out the same.
 
-**Then a second remote fooled it.** Hansika recorded four presses of a Fire TV Stick remote. The guesser was confident, and wrong: it said UART. Decoding the pulses by hand showed Samsung's version of the NEC code, with a start flash half as long and the address sent twice. The four codes match [a public list](https://github.com/flipperdevices/flipperzero-firmware/blob/dev/applications/main/infrared/resources/infrared/assets/tv.ir) as volume down, volume up, mute and power.
+**Then a second remote fooled it.** Hansika recorded four presses of a Fire TV Stick remote. The guesser was confident, and wrong: it said UART. Decoding the pulses by hand showed Samsung's version of the NEC code, with a start flash half as long and the address sent twice. The four codes match [a public list](https://github.com/flipperdevices/flipperzero-firmware/blob/dev/applications/main/infrared/resources/infrared/assets/tv.ir) as volume down, volume up, mute and power, which are the buttons she pressed, in that order.
 
 The guesser now knows this code too, and its answers on the whole sigrok library did not change. The chip needed nothing. Its remote program, exactly as it was, read all four presses in simulation.
 
-Before the wiring was right, a jumper wire making poor contact had filled eight recordings with electrical noise. Two were too short to use. The guesser called the other six "unknown", which is correct.
+Before the wiring was right, eight recordings came out as electrical noise. Two wires turned out to be swapped at the receiver. We didn't pin down whether that alone caused the noise. Two of the recordings were too short to use. The guesser called the other six "unknown", which is correct.
 
 This tests the recorder's idea and the guesser on real wires, with two remotes and one receiver. It is not a test of the chip: the Uno samples about once per microsecond, and none of Parrot's Verilog runs on it.
 

@@ -23,7 +23,7 @@ for s in [own("TV stick remote", "fire_tv_remote.txt", "Four buttons on a Fire T
           lib("Clock chip", "i2c/rtc_dallas_ds1307/rtc_ds1307_200khz.sr", "A DS1307 clock chip."),
           lib("Humidity sensor", "am230x/am2302/am2302_1mhz.sr", "An AM2302 humidity sensor, which the guesser was never taught.", 10),
           lib("Model train", "dcc/easycontrol/decoder_120_121.sr", "Commands to a model train, which the guesser was never taught."),
-          own("Loose wire", "loose_wire.txt", "A jumper wire making poor contact: no signal, only noise.")]:
+          own("Wiring fault", "wiring_fault.txt", "Noise from before two swapped wires were found: no usable signal.")]:
     caps = [Capture(a, [tuple(x) for x in b], s["hz"]) for a, b in s["recs"]]; raw = Capture(s["recs"][0][0], [tuple(x) for x in s["recs"][0][1]], s["hz"])
     names = s.pop("names"); s |= dict(level0=raw.level0, log=raw.log, wires=[dict(bit=p, name=names.get(p, f"wire {p}")) for p in raw.active],
         guess=guess(*caps), pulses=copycat.describe(raw, raw.active[0]) if len(raw.active) == 1 else None); out.append(s); print(s["name"], [(g["protocol"], g["bits"]) for g in s["guess"]])

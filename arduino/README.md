@@ -10,8 +10,8 @@ Elegoo Uno R3, December 27, 2026, recorded by Hansika Balanarayanan. The answers
 | Recording | What was on the wire | Guesser's answer |
 |---|---|---|
 | [remote_buttons_1_to_5.txt](recordings/remote_buttons_1_to_5.txt) | Kit remote, buttons 1 to 5 | NEC infrared, 5 of 5. Codes 12, 24, 94, 8 and 28: the published codes for those buttons |
-| [fire_tv_remote.txt](recordings/fire_tv_remote.txt) | Fire TV Stick remote, four presses | **Wrong: UART.** It is Samsung's version of NEC, which the guesser had never been taught. It has now, and reads 4 of 4: volume down, volume up, mute, power |
-| [loose_wire.txt](recordings/loose_wire.txt) | A loose jumper wire, no signal | "unknown", 6 of 6. Two more recordings were too short to use |
+| [fire_tv_remote.txt](recordings/fire_tv_remote.txt) | Fire TV Stick remote, four presses | **Wrong: UART.** It is Samsung's version of NEC, which the guesser had never been taught. It has now, and reads 4 of 4: volume down, volume up, mute, power, as pressed |
+| [wiring_fault.txt](recordings/wiring_fault.txt) | Noise, from before two swapped wires were found | "unknown", 6 of 6. Two more recordings were too short to use |
 
 Try it: `python3 arduino/guess_capture.py arduino/recordings/remote_buttons_1_to_5.txt`
 
