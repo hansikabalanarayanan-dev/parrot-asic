@@ -20,6 +20,8 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **If it can't name a signal, it can copy it.** In simulation it repeated 55 of 78 real signals it had never been taught, and flagged the other 23 as too fast.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
+[A 71-second film shows all of this](https://github.com/hansikabalanarayanan-dev/parrot-asic/blob/main/demo/film/parrot-film.mp4), drawn from real recordings and the simulated chip's own output.
+
 ## How it works
 
 ![Block diagram: a listener and two engines share eight protocol wires](img/architecture.png)

@@ -15,13 +15,13 @@ class Chip:
         p = self("spi_buf"); self.mem.write(self.st, bytes(d), p); self("spi", len(d)); return list(self.mem.read(self.st, p, p + len(d)))
     def wr(self, a, *v): self.xf([128 | a, *v])
     def rd(self, a, n=1): return self.xf([a] + [0] * n)[1:]
-    def play(self, prog, tick, mask, data, after, every=0):
+    def play(self, prog, tick, mask, data, after, every=0, patience=1):
         """Run one program, feed it like a microcontroller would. -> [(clock, level of the eight wires)], end, late flag"""
         self("reset"); self("drive", 0, 0); self.wr(4, 0); self.wr(5, *[b for w in prog for b in (w >> 8, w & 255)])
         self.wr(0x10, tick & 255, tick >> 8, mask); self.wr(1, 1); self("run", 20); self("log_clear"); t0 = self("now"); self("run", 100); i = 0      # the analyzer starts once the wires are idle
         if every:                                              # a fast steady stream: the host sends one byte each time the chip needs one
             p = self("spi_buf"); self.mem.write(self.st, bytes([0x93] + data), p); self("stream", len(data) + 1, every); i = len(data)
-        limit = self("now") + (tick * 300 + 2000) * (len(data) + 4)
+        limit = self("now") + (tick * 300 + 2000) * (len(data) + 4) * patience
         def stuck():
             if self("now") > limit: raise RuntimeError(f"the program stopped taking bytes after {i} of {len(data)}")
         while i < len(data):

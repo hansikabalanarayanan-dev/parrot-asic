@@ -1,0 +1,56 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Parrot, the film</title>
+<style>@font-face{font-family:SG;src:url(sg.woff2);font-weight:400 900}body{margin:0;background:#062e33}canvas{display:block}</style>
+<canvas id="c" width="1920" height="1080"></canvas><img id="chip" src="../../docs/img/chip.png" hidden>
+<script src="data.js"></script><script>
+const c=document.getElementById('c').getContext('2d'),BG='#062e33',INK='#fff',SOFT='#a9c6c9',CORAL='#ff7a59',MINT='#8ff0c0',LINE='#17525a',L=130,W=1660;
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),ease=x=>1-Math.pow(1-cl(x),3);
+function text(s,x,y,size,col=INK,w=800,a=1,al='left'){c.globalAlpha=cl(a);c.fillStyle=col;c.font=`${w} ${size}px SG`;c.textAlign=al;c.textBaseline='alphabetic';c.fillText(s,x,y);c.globalAlpha=1}
+function wave(w,x,y,wd,h,t0,t1,col,lw=5,a=1){                         // only what lies between t0 and t1, across wd pixels
+  const X=t=>x+(t-t0)/(t1-t0)*wd;c.save();c.globalAlpha=cl(a);c.beginPath();c.rect(x-lw,y-lw*2,wd+lw*2,h+lw*4);c.clip();c.beginPath();let v=null;
+  for(const[t,l]of w){if(t>t1)break;if(v===null)c.moveTo(Math.min(x,X(t)),y+h*(1-l));else{c.lineTo(X(t),y+h*(1-v));c.lineTo(X(t),y+h*(1-l))}v=l}
+  c.lineTo(X(t1),y+h*(1-v));c.strokeStyle=col;c.lineWidth=lw;c.lineJoin='miter';c.stroke();c.restore()}
+const upto=(w,t)=>w.filter(e=>e[0]<=t);
+function drawn(w,x,y,wd,h,span,p,col,lw,a){const t=span*cl(p);if(t<=0)return;wave(w,x,y,wd*cl(p),h,0,t,col,lw,a)}          // appears from left to right
+const last=w=>w.at(-1)[0];
+const S=[
+[5.5,(t)=>{ // 1
+  wave(D.unknown,0,640,1920,190,t*330,t*330+1500,CORAL,7,t*2);
+  text('You found a wire.',L,300,112,INK,800,t*2);text('No label. No manual.',L,420,112,INK,800,(t-1.6)*2);text('What is it saying?',L,540,112,CORAL,800,(t-3.2)*2)}],
+[5,(t)=>{ // 2
+  text('Parrot listens first.',L,330,150,INK,800,t*2);text('It is a chip design. It records every change on the wire',L,470,52,SOFT,400,(t-.8)*2);text('and sends nothing.',L,540,52,SOFT,400,(t-.8)*2);
+  c.fillStyle=LINE;c.fillRect(0,760,1920,7);drawn(D.heard,0,670,1920,97,last(D.heard)*.5,(t-1.5)/3.3,CORAL,7,1)}],
+[8.5,(t)=>{ // 3
+  text('A real remote',L,190,76,INK,800,t*2);text('One button, recorded on Hansika’s Elegoo Uno. The chip hears it in simulation.',L,258,38,SOFT,400,t*2);
+  const s=last(D.heard);drawn(D.heard,L,330,W,170,s,(t-.3)/3.2,CORAL,5,1);const n=upto(D.heard,s*cl((t-.3)/3.2)).length;text(`${n} changes heard`,L,570,38,SOFT,400,(t-.3)*3);
+  const a=(t-3.9)*2.5;text('NEC remote',L,800,170,MINT,800,a);text(`${D.bits} bits of evidence from five presses. It needs 10.`,L,880,44,INK,400,a-.8);text('Button codes heard: '+D.buttons.map(b=>b[2]).join(', '),L,945,44,SOFT,400,a-1.6)}],
+[8,(t)=>{ // 4
+  text('Now it answers.',L,190,76,INK,800,t*2);text('The computer loads a small program, and the chip presses a button it never heard: 90.',L,258,38,SOFT,400,(t-.5)*2);
+  const s=last(D.heard);wave(D.heard,L,370,W,130,0,s,CORAL,5,1);text('heard, button '+D.buttons[0][2],L,552,36,CORAL,600,1);drawn(D.pressed,L,690,W,130,s,(t-1.4)/3,MINT,5,1);text('said, button 90',L,872,36,MINT,600,(t-1.4)*3);
+  text('Read back by the same software as button 90.',L,970,44,INK,400,(t-5)*2)}],
+[9,(t)=>{ // 5
+  text('And if nobody knows the name?',L,190,76,INK,800,t*2);text('A humidity sensor it was never taught. The software says “unknown”, so the chip copies it.',L,258,38,SOFT,400,(t-.5)*2);
+  const s=last(D.unknown);drawn(D.unknown,L,370,W,130,s,(t-.6)/2,CORAL,5,1);text('heard',L,552,36,CORAL,600,(t-.6)*3);drawn(D.copy,L,620,W,130,s,(t-2.6)/2,MINT,5,1);text('copied',L,802,36,MINT,600,(t-2.6)*3);
+  text(`All ${D.copy.length} changes, each within half a microsecond.`,L,900,44,INK,400,(t-4.8)*2);text('Of 78 real signals like this, it copied 55. The other 23 were too fast, and it said so.',L,965,44,SOFT,400,(t-5.6)*2)}],
+[14,(t)=>{ // 6
+  const N={ac97:'AC’97 audio',am230x:'Humidity sensor',aud:'SuperH debug',avr_pdi:'AVR PDI',cec:'HDMI CEC',dcf77:'DCF77 radio clock',dmx512:'Stage lights DMX',dsi:'DSI lighting',em4100:'EM4100 tag',em4305:'EM4305 tag',flexray:'FlexRay cars',graycode:'Gray code',iec:'Commodore IEC',ir_rc5:'RC-5 remote',ir_rc6:'RC-6 remote',lpc:'LPC bus',maple_bus:'Dreamcast Maple',mdio:'MDIO',microwire:'Microwire',miller:'Miller code',morse:'Morse',qi:'Qi charging',rc_encode:'RC encoder',sda2506:'SDA2506 memory',sdcard_sd:'SD card',seven_segment:'7-segment',spdif:'S/PDIF audio',st7735:'ST7735 display',stepper_motor:'Stepper motor',swim:'STM8 SWIM',t55xx:'T55xx tag',tdm_audio:'TDM audio',tlc5620:'TLC5620 DAC',usb_power_delivery:'USB Power Delivery',wiegand:'Wiegand door'};
+  text('35 protocols nobody planned for',L,130,76,INK,800,t*2);text('The rule was published first: every protocol sigrok can read on eight wires, apart from what Parrot already spoke.',L,186,33,SOFT,400,(t-.5)*2);
+  Object.entries(D.exam).forEach(([k,ws],i)=>{const x=L+(i%7)*240,y=235+(i/7|0)*140,p=(t-1.4-i*.2)/.9;if(p<=0)return;text(N[k],x,y+20,22,INK,600,p*3);const h=(84-(ws.length-1)*12)/ws.length;ws.forEach((w,j)=>drawn(w,x,y+34+j*(h+12),212,h,1,p,MINT,3,1))});
+  text(`New programs, same chip. sigrok read all of them exactly as sent: ${t>9.6?'3,500 of 3,500':'...'}`,L,985,40,INK,600,(t-9.3)*2);text('Sending only, in simulation.',L,1035,30,SOFT,400,(t-9.8)*2)}],
+[8,(t)=>{ // 7
+  text('10 Mbit Ethernet, three clocks at a time',L,190,76,INK,800,t*2);text('One short frame, sent by a program. The chip has no Ethernet block.',L,258,38,SOFT,400,(t-.5)*2);
+  const s=last(D.eth),q=ease((t-.6)/5),z=.8+13.6*(1-Math.pow(1-q,1))*1;wave(D.eth,0,350,1920,170,z,z+5.2,MINT,4,(t-.4)*3);
+  const f=D.frame.match(/../g).slice(0,24),A=(t-2)*2;c.globalAlpha=1;f.forEach((b,i)=>{const col=i<6?SOFT:i<12?INK:i<14?SOFT:i<21?CORAL:SOFT;text(b,L+i*69,680,40,col,600,A-i*.05)});
+  [['to everyone',0],['from',6],['type',12],['“Parrot!”',14],['zeros ...',21]].forEach(([s,i])=>text(s,L+i*69,730,30,i===14?CORAL:SOFT,400,A-i*.05));
+  text('Wireshark: check sum good.',L,890,64,MINT,800,(t-4.4)*2);text('Send only, 300 of 300 random frames in simulation.',L,950,40,SOFT,400,(t-4.9)*2)}],
+[8,(t)=>{ // 8
+  const im=document.getElementById('chip'),k=1+t*.004,w=900*k,h=w*im.naturalHeight/im.naturalWidth;c.globalAlpha=cl(t*2);c.fillStyle='#fff';c.fillRect(L,150,900,h/k);c.save();c.beginPath();c.rect(L,150,900,h/k);c.clip();c.drawImage(im,L-(w-900)/2,150-(h-h/k)/2,w,h);c.restore();c.globalAlpha=1;
+  const x=1100;text('Ready to be made',x,215,76,INK,800,t*2);[['60 MHz, 34,619 cells','Official layout and precheck pass'],['40 tests, all pass','37 also ran on the finished gates'],['50 planted bugs, all caught','Formal proofs cover every program'],['Not yet on real hardware','All chip results here are simulated']].forEach(([a,b],i)=>{const o=(t-.7-i*.8)*2;text(a,x,325+i*118,46,i===3?CORAL:MINT,800,o);text(b,x,370+i*118,33,SOFT,400,o)})}],
+[5,(t)=>{ // 9
+  c.fillStyle=LINE;c.fillRect(0,760,1920,7);drawn(D.pressed,0,670,1920,97,last(D.pressed),t/2.5,MINT,7,1);
+  text('Parrot',L,390,230,INK,800,t*3);text('Listen, name it, talk back.',L,490,64,MINT,600,(t-.5)*2);
+  text('Hansika Balanarayanan',L,880,46,INK,600,(t-1)*2);text('github.com/hansikabalanarayanan-dev/parrot-asic',L,940,40,SOFT,400,(t-1)*2);text('Built with Claude (Anthropic)',L,1000,32,SOFT,400,(t-1)*2)}]];
+const TOTAL=S.reduce((a,s)=>a+s[0],0);
+function draw(t){let i=0;while(i<S.length-1&&t>=S[i][0]){t-=S[i][0];i++}c.globalAlpha=1;c.fillStyle=BG;c.fillRect(0,0,1920,1080);S[i][1](t);
+  const f=Math.max(cl(1-t/.3),i<S.length-1?cl(1-(S[i][0]-t)/.3):0);if(f>0){c.globalAlpha=f;c.fillStyle=BG;c.fillRect(0,0,1920,1080);c.globalAlpha=1}return i}
+if(!location.hash)document.fonts.load('800 40px SG').then(()=>{const s=performance.now();(function l(){draw(((performance.now()-s)/1000)%TOTAL);requestAnimationFrame(l)})()});
+</script></html>

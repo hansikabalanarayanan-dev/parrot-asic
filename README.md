@@ -12,7 +12,7 @@ Chips talk to each other over wires, and every kind of conversation has its own 
 
 It speaks 13 protocols. Each one is a program, so new ones can be added after the chip is made.
 
-**[Read my full write-up](docs/WRITEUP.md)**
+**[Read my full write-up](docs/WRITEUP.md)** · **[Watch the 71-second film](demo/film/parrot-film.mp4)**
 
 ![Parrot records two unknown wires, identifies I2C, then loads a program to speak it](docs/img/listen-identify-talk.png)
 
@@ -34,6 +34,7 @@ It speaks 13 protocols. Each one is a program, so new ones can be added after th
 | Add your own protocol, step by step | [docs/add-a-protocol.md](docs/add-a-protocol.md) |
 | The 35-protocol exam | [docs/EXAM.md](docs/EXAM.md) |
 | The tests | [test/test.py](test/test.py), then `cd test && make` |
+| The 71-second film, no sound | [demo/film/parrot-film.mp4](demo/film/parrot-film.mp4) |
 | **Run the real chip in a browser**: it hears a recording, or your own remote through an Arduino, and answers | [demo/index.html](demo/index.html): download it and open it |
 | Try the listening half on an Arduino | [arduino/README.md](arduino/README.md) |
 | Known limits | [below](#known-limits) |

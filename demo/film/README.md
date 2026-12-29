@@ -1,0 +1,1 @@
+The font is [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk), SIL Open Font License 1.1. Every wave in the film is real data, made by `data.py`: recordings of real devices, and what the simulated chip did.
