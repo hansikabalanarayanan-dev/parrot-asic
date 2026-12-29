@@ -51,9 +51,9 @@ None of Parrot's parts is a new idea alone. What we set out to do was join them 
 - **Protocol detection.** Texas Instruments has [a patent](https://patentsgazette.uspto.gov/week44/OG/html/1527-5/US12132810-20241029.html) on circuits that tell I2C from SPI, and [another patent](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/12524321) describes test equipment that detects the type of bus.
 - **Finding unknown pins.** The [JTAGulator](https://github.com/grandideastudio/jtagulator) and the [Bus Pirate's pin finder](https://docs.buspirate.com/docs/devices/jtag-swd-pin-finder/) look for debug ports by sending test signals. Parrot sends nothing until it has a program to run.
 
-- **Other entries in this competition.** Several also work with unknown signals, and some do it on the chip itself: [Sangam](https://github.com/Nukebyt/sangam) has a detector for UART, I2C and SPI, and [satviki-m's entry](https://github.com/satviki-m/protocol-emulator) can identify a signal and answer with no host. Listening first is not unique to Parrot.
+- **Other entries in this competition.** Several also work with unknown signals, and some do it on the chip itself: [Sangam](https://github.com/Nukebyt/sangam) has a detector for UART, I2C and SPI, and [satviki-m's entry](https://github.com/satviki-m/protocol-emulator) can identify a signal and answer with no host. [Resolve Research](https://github.com/mrnathanhumphrey-droid/protocol-emulator-asic) names sealed random signals on an FPGA, 40 of 40 in its second blind round. [Polyglot](https://github.com/as5161/tt-polyglot) learned and repeated a public collection of 8,106 remote control recordings. Listening first is not unique to Parrot.
 
-What Parrot adds is a hard test of the idea, on 508 recordings of real devices. 139 of them stayed hidden until the guesser was finished, and the misses are published along with the hits. It also has an answer for the signals it cannot name.
+We tested our version on 508 recordings of real devices on many kinds of bus. 139 of them stayed hidden until the guesser was finished, and the misses are published along with the hits. It also has an answer for the signals it cannot name.
 
 ### Compared with the RP2040's PIO
 
