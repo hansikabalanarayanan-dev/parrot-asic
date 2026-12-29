@@ -1,7 +1,7 @@
-"""Build demo/index.html: page.html + the real guesser + a few real recordings.
+"""Build demo/index.html: page.html + the chip (demo/chip/build.sh) + the real host software + a few real recordings.
 
     python3 demo/build.py path/to/sigrok-dumps"""
-import ast, json, sys
+import ast, base64, json, sys
 from pathlib import Path
 here = Path(__file__).resolve().parent; root = here.parent; sys.path.insert(0, str(root / "tools"))
 import copycat
@@ -27,6 +27,6 @@ for s in [own("TV stick remote", "fire_tv_remote.txt", "Four buttons on a Fire T
     caps = [Capture(a, [tuple(x) for x in b], s["hz"]) for a, b in s["recs"]]; raw = Capture(s["recs"][0][0], [tuple(x) for x in s["recs"][0][1]], s["hz"])
     names = s.pop("names"); s |= dict(level0=raw.level0, log=raw.log, wires=[dict(bit=p, name=names.get(p, f"wire {p}")) for p in raw.active],
         guess=guess(*caps), pulses=copycat.describe(raw, raw.active[0]) if len(raw.active) == 1 else None); out.append(s); print(s["name"], [(g["protocol"], g["bits"]) for g in s["guess"]])
-py = {f: (root / "tools" / f).read_text() for f in ("guesser.py", "can_frame.py", "usb_packet.py", "copycat.py")}
+py = {f: (root / "tools" / f).read_text() for f in ("guesser.py", "can_frame.py", "usb_packet.py", "copycat.py", "protocols.py", "parrot_asm.py")}
 safe = lambda x: json.dumps(x, separators=(",", ":")).replace("</", "<\\/")
-(here / "index.html").write_text((here / "page.html").read_text().replace("/*SAMPLES*/[]", safe(out)).replace("/*PY*/{}", safe(py)))
+(here / "index.html").write_text((here / "page.html").read_text().replace("/*SAMPLES*/[]", safe(out)).replace("/*PY*/{}", safe(py)).replace("/*WASM*/", base64.b64encode((here / "chip/chip.wasm").read_bytes()).decode()))

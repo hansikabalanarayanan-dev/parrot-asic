@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>What is on this wire?</title>
-<meta name="claude:search" content="A live demo of the Parrot chip's protocol guesser. Pick a recording of a real device, or paste your own from an Arduino, and see the wires, the protocol it finds, the evidence and the decoded data. If it can't name the signal, it shows how the chip would copy it. A browser logic analyzer with a teal and coral look.">
+<meta name="claude:search" content="A live demo of the Parrot chip, running its real Verilog in the browser. Pick a recording of a real device, or connect an Arduino, and see the chip record it, the protocol found, the evidence and the decoded data. Then let the chip copy the signal or press a remote button. A browser logic analyzer with a teal and coral look.">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0d1a1d);--ink:light-dark(#14262b,#e6f0f1);--soft:light-dark(#52656b,#9db2b7);--teal:light-dark(#0b6e78,#58c4cf);--deep:light-dark(#0b4f57,#0a3d44);--coral:#ff6b4a;--pale:light-dark(#e4f1f2,#14292d);--line:light-dark(#c5d8da,#2b4448)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -23,7 +23,7 @@ button{font:inherit;min-height:44px;cursor:pointer}:focus-visible{outline:3px so
 .src{font-size:14px}
 </style>
 <section class="band top"><div class="in"><h1>What is on this wire?</h1>
-<p>Parrot is a chip that listens before it talks. These are recordings of real devices. Pick one, and the software that works beside the chip will try to name it.</p>
+<p>Parrot is a chip that listens before it talks. This page runs its real Verilog, clock by clock. Pick a recording of a real device: the chip hears it, software names it, and the chip can answer.</p>
 <div class="pick" id="pick"></div><div class="scope" id="scope"></div><p class="src" id="src"></p></div></section>
 <style>
 .ans{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:24px 48px}
@@ -34,26 +34,38 @@ dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:12p
 @media(max-width:760px){.ans{grid-template-columns:minmax(0,1fr)}}
 </style>
 <section class="band"><div class="in ans"><div><h2>The answer</h2><div id="name" class="big"></div><div id="ev"></div><p id="live" class="src" role="status" style="color:var(--soft)"></p></div><div><h2 id="dh"></h2><div id="data"></div></div></div></section>
+<style>
+.reply{background:var(--deep);color:#fff}.reply p{color:#d3e8ea}.reply .row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;margin-top:14px}
+.reply button,.reply input{border-radius:8px;border:1.5px solid #6fa9af;background:transparent;color:#fff;padding:8px 18px;font:inherit;min-height:44px}.reply button.main{background:var(--coral);border-color:var(--coral);color:#1c0d08;font-weight:600}.reply button:disabled{opacity:.45;cursor:default}
+.reply input{width:7em;font-size:16px}.reply label{display:grid;gap:4px;font-size:15px}.reply .ok{color:#8ff0c0;font-weight:600}
+</style>
+<section class="band reply"><div class="in"><h2>Let the chip answer</h2>
+<p>The chip gets a small program and drives the wire itself. The copy needs no name: it works on any slow signal on one wire.</p>
+<div class="row"><button id="copy" class="main" disabled>Loading the chip...</button><span id="necrow" hidden><label for="code">Or press a button it never heard, 0 to 255<span style="display:flex;gap:10px"><input id="code" type="number" min="0" max="255" value="69"><button id="nec">Send it</button></span></label></span></div>
+<div id="out" hidden><div class="scope" id="scope2"></div><p id="said" role="status"></p>
+<div class="row" id="hands"><button id="play" disabled>Play it on pin 8</button><button id="ir" disabled>Flash it as infrared</button></div></div></div></section>
 <style>.own{background:var(--pale)}textarea{width:100%;min-height:130px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:12px;font-size:16px}
 .own button{background:var(--teal);color:light-dark(#fff,#06262a);border:0;border-radius:8px;padding:8px 22px;font-weight:600;margin-top:10px}.own button:disabled{opacity:.5;cursor:default}</style>
-<section class="band own"><div class="in"><h2>Try your own recording</h2>
-<p>Record a signal with the <a href="https://github.com/hansikabalanarayanan-dev/parrot-asic/tree/main/arduino">Arduino listener</a> and paste what the Serial Monitor prints. Nothing leaves this page.</p>
+<section class="band own"><div class="in"><h2>Give it real wires</h2>
+<p>An Arduino Uno or Mega can be the chip's hands. Load <a href="https://github.com/hansikabalanarayanan-dev/parrot-asic/tree/main/arduino">parrot_hands</a> onto it, wire an infrared receiver to A0, and connect it here. Nothing leaves this page.</p>
+<div style="display:flex;flex-wrap:wrap;gap:10px"><button id="conn">Connect the Arduino</button><button id="hear" disabled>Listen</button></div><p id="cmsg" role="status"></p>
+<h2 style="font-size:20px;margin-top:26px">Or paste a recording</h2>
 <label for="paste">Lines that start with [</label><textarea id="paste" spellcheck="false" placeholder="[63,(62,65535),(63,18135),(62,9161), ...]"></textarea><button id="go" disabled>Loading Python...</button><p id="msg" role="alert"></p></div></section>
 <style>.how{columns:2 340px;column-gap:48px}.how p{break-inside:avoid;margin-top:0}</style>
 <section class="band"><div class="in"><h2 style="margin-bottom:14px">How it decides</h2><div class="how">
 <p><b>It tries to decode the recording</b> as every protocol it knows, on every sensible choice of wires. Rules that hold add evidence. Broken rules take it away.</p>
 <p><b>It needs 10 bits of evidence.</b> If the checks were independent, luck would get that far less than once in 1,000 tries. Below that it says "unknown".</p>
 <p><b>It is sometimes wrong.</b> On 139 recordings of real devices it had never seen, it got 63% right, said "unknown" to 27% and was wrong on 11%. These examples were picked to show what it does, not how often it is right.</p>
-<p><b>Unknown isn't the end.</b> The chip can still repeat a slow one-wire signal, change for change. That works in simulation; the chip has not been made yet.</p></div>
+<p><b>The chip here is simulated.</b> It is the Verilog that would be manufactured, translated for the browser. In random tests its outputs matched a standard simulator on every clock. The real chip has not been made yet.</p></div>
 <p>This page runs the project's own <code>guesser.py</code>, unchanged. <a href="https://github.com/hansikabalanarayanan-dev/parrot-asic">Code and write-up</a>. Recordings marked sigrok come from the <a href="https://github.com/sigrokproject/sigrok-dumps">sigrok project</a> and are in the public domain.</p></div></section>
 <script>{
-const S=/*SAMPLES*/[], PY=/*PY*/{};
+const S=/*SAMPLES*/[], PY=/*PY*/{}, WASM="/*WASM*/";
 const $=i=>document.getElementById(i), el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
 const NAMES={uart:'UART',i2c:'I2C',spi:'SPI',can:'CAN',usb:'Low-speed USB',nec:'NEC remote',samsung:'Samsung remote',onewire:'1-Wire',ps2:'PS/2',swd:'SWD',ws2812:'WS2812 LEDs',pwm:'Steady clock',unknown:'Unknown'};
 let cur=null;
 const time=u=>u>=1000?(u/1000).toFixed(u<1e4?1:0)+' ms':(u<10?u.toFixed(1):Math.round(u))+' us';
-function scope(r){
-  const box=$('scope'),wires=r.wires,W=Math.max(box.clientWidth,620),rh=wires.length>3?34:46,L=70,cap=Math.max(...r.log.slice(1).map(x=>x[1]).sort((a,b)=>a-b).slice(0,Math.ceil(r.log.length*.9)))*2;
+function scope(r,box=$('scope')){
+  const wires=r.wires,W=Math.max(box.clientWidth,620),rh=wires.length>3?34:46,L=70,cap=Math.max(...r.log.slice(1).map(x=>x[1]).sort((a,b)=>a-b).slice(0,Math.ceil(r.log.length*.9)))*2;
   let t=0;const pts=[[0,r.level0]];r.log.slice(0,70).forEach(([v,d],i)=>{t+=i?Math.min(d,cap):cap/6;pts.push([t,v])});t+=cap/6;const X=x=>L+x/t*(W-L-14);
   const NS='http://www.w3.org/2000/svg',s=document.createElementNS(NS,'svg');s.setAttribute('width',W);s.setAttribute('height',wires.length*rh+12);s.setAttribute('role','img');s.setAttribute('aria-label','Recorded levels on '+wires.length+' wire(s)');
   wires.forEach((w,k)=>{const hi=k*rh+8,lo=hi+rh-16,Y=v=>v>>w.bit&1?hi:lo;let d=`M${L} ${Y(r.level0)}`,p=r.level0;for(const [x,v] of pts.slice(1)){d+=`H${X(x).toFixed(1)}`;if((v^p)>>w.bit&1)d+=`V${Y(v)}`;p=v}d+=`H${W-14}`;
@@ -62,7 +74,7 @@ function scope(r){
   box.replaceChildren(s)}
 const fmt=x=>Array.isArray(x)?(x.length&&typeof x[0]==='string'?x[0]+' '+[].concat(...x.slice(1)).join(' '):x.map(fmt).join(' ')):typeof x==='number'?x.toString(16).toUpperCase().padStart(2,'0'):String(x);
 function show(r,live){
-  cur=r;scope(r);$('src').textContent=r.note;$('live').textContent=live;
+  cur=r;said=null;$('out').hidden=true;scope(r);$('necrow').hidden=!(r.guess.some(x=>x.protocol==='nec')&&chip);$('copy').disabled=!(chip&&run&&r.wires.length===1&&r.log.length>8);$('copy').textContent=!chip||!run?'Loading the chip...':r.wires.length>1?'Copying needs a one-wire signal':'Copy what it heard';$('src').textContent=r.note;$('live').textContent=live;
   const g=r.guess,n=$('name'),known=g.filter(x=>x.protocol!=='unknown');n.textContent=(known.length?known:g).map(x=>NAMES[x.protocol]||x.protocol).join(' + ');n.className='big'+(known.length?'':' no');
   const ev=$('ev'),da=$('data');ev.replaceChildren();da.replaceChildren();$('dh').textContent=known.length?'What it read':'What the chip can still do';
   const nm=b=>(r.wires.find(w=>w.bit===b)||{name:'pin '+b}).name;
@@ -76,28 +88,76 @@ function show(r,live){
     else da.append(el('p','This recording has too few changes to copy.'))}
 }
 S.forEach((r,i)=>{const b=el('button',r.name);b.id='s'+i;b.onclick=()=>{document.querySelectorAll('#pick button').forEach(x=>x.setAttribute('aria-pressed',x===b));show(r,'Worked out when this page was built, by the same code.');if(run)check(r)};$('pick').append(b)});
-const ro=new ResizeObserver(()=>cur&&scope(cur));let run=null;
+const ro=new ResizeObserver(()=>{if(cur)scope(cur);if(said)scope(said,$('scope2'))});let run=null,chip=null,said=null,call=null;
 $('s0').click();ro.observe($('scope'));
-function check(r){try{const g=JSON.parse(run(JSON.stringify({recs:r.recs,hz:r.hz})));r.guess=g.guess;show(r,'Worked out just now, in your browser.')}catch(e){$('live').textContent='Python stopped: '+e.message}}
-$('go').onclick=()=>{const m=$('msg');m.textContent='';const recs=[];
-  for(const l of $('paste').value.split('\n')){const s=l.trim();if(!/^\[\s*\d+\s*(,\s*\(\s*\d+\s*,\s*\d+\s*\)\s*)+\]$/.test(s))continue;const n=s.match(/\d+/g).map(Number);const log=[];for(let i=1;i+1<n.length;i+=2)log.push([n[i],n[i+1]]);if(log.length>8)recs.push([n[0],log])}
-  if(!recs.length){m.textContent='No usable recording found. Each one is a line like [63,(62,9101),(63,8928), ...] with more than 8 changes.';return}
-  try{const g=JSON.parse(run(JSON.stringify({recs,hz:2e6})));const r=recs[0],bits=[...Array(6).keys()].filter(b=>r[1].some(([v],i)=>((v^(i?r[1][i-1][0]:r[0]))>>b)&1));
-    document.querySelectorAll('#pick button').forEach(x=>x.setAttribute('aria-pressed',false));
-    show({level0:r[0],log:r[1],hz:2e6,recs,wires:bits.map(b=>({bit:b,name:'A'+b})),note:`Your recording${recs.length>1?`s: ${recs.length} read together, the first one shown`:''}.`,guess:g.guess,pulses:g.pulses},'Worked out just now, in your browser.');scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}catch(e){m.textContent='That could not be read: '+e.message}};
+// ---- the chip: the same registers a microcontroller would use, over the same SPI wires
+async function boot(){
+  const m=await WebAssembly.compile(Uint8Array.from(atob(WASM),c=>c.charCodeAt(0))),imp={};for(const i of WebAssembly.Module.imports(m))(imp[i.module]??={})[i.name]=()=>0;
+  const x=(await WebAssembly.instantiate(m,imp)).exports;x._initialize();x.reset();
+  const U=()=>new Uint8Array(x.memory.buffer),xf=d=>{U().set(d,x.spi_buf());x.spi(d.length);return[...U().subarray(x.spi_buf(),x.spi_buf()+d.length)]};
+  const c={x,wr:(a,...v)=>void xf([128|a,...v]),rd:(a,n=1)=>xf([a,...Array(n).fill(0)]).slice(1)};if(c.rd(0)[0]!==0xB2)throw Error('the chip did not answer');
+  // hear one recording: the outside world plays it on the pins, the chip records it, the host reads the recorder
+  c.hear=(level0,log)=>{x.reset();x.drive(level0,255);x.run(20);c.wr(1,0);c.wr(0x20,255,0,0);c.wr(1,0x0C);let t=x.now()+50;const n=log.length,D=new DataView(x.memory.buffer,x.play_buf(),n*16);
+    log.forEach(([v,d],i)=>{t+=i?Math.min(d,65600):0;D.setFloat64(i*16,t,true);D.setUint32(i*16+8,v,true);D.setUint32(i*16+12,255,true)});x.set_play(n);x.run(Math.ceil(t-x.now())+40);
+    const[k,l0]=c.rd(0x23,2);c.wr(1,0);c.wr(0x25,0);const b=c.rd(0x26,384).slice(3*(128-k)),o=[];for(let i=0;i<3*k;i+=3)o.push([b[i],b[i+1]<<8|b[i+2]]);return[l0,o]};
+  // load a program into engine 0, feed it bytes, and note every change it makes on wire w
+  c.speak=(prog,tick,w,bytes,after)=>{x.reset();x.drive(0,0);c.wr(4,0);c.wr(5,...prog.flatMap(i=>[i>>8,i&255]));c.wr(0x10,tick&255,tick>>8,1<<w);c.wr(0x14,w,0,0,0);c.wr(1,1);x.run(50);x.log_clear();let i=0;
+    while(i<bytes.length){const n=Math.min(4-(c.rd(0x15)[0]>>4&7),bytes.length-i);if(n){c.wr(0x13,...bytes.slice(i,i+n));i+=n}else x.run(100)}
+    while(c.rd(0x15)[0]>>4&7)x.run(200);x.run(after);const late=!!(c.rd(2)[0]&16),D=new DataView(x.memory.buffer,x.log_buf(),x.log_len()*16),o=[];let p=null;
+    for(let i=0;i<x.log_len();i++){const v=D.getUint32(i*16+8,true)>>w&1;if(p!==null&&v!==p)o.push([D.getFloat64(i*16,true),v]);p=v}return{edges:o,late}};
+  return c}
+const pause=()=>new Promise(r=>setTimeout(r));let busy=0;
+async function check(r){const me=++busy;try{
+    if(chip&&!r.heard){$('live').textContent='The chip is listening...';const h=[];for(const[l,g]of r.recs){await pause();h.push(chip.hear(l,g))}r.heard=h}
+    if(me!==busy)return;const g=JSON.parse(run(JSON.stringify({recs:r.heard||r.recs,hz:r.hz})));r.guess=g.guess;r.pulses=g.pulses;show(r,r.heard?`Recorded by the chip's own Verilog in this page (${r.heard.map(h=>h[1].length).join(' + ')} changes), then named from that recording.`:'Worked out just now, in your browser.')}
+  catch(e){$('live').textContent='Something stopped: '+e.message}}
+const wave=(t,first,hz,name)=>({level0:1-first,hz,wires:[{bit:0,name}],log:t.map((d,i)=>[(first+i)%2,d])});
+function answer(t,first,hz,text,late){said=wave([1000,...t],first,hz,'chip');$('out').hidden=false;scope(said,$('scope2'));const e=$('said');e.replaceChildren(el('span',late?'The chip raised its "late" flag. ':'','ok'),text);said.send={first,t:t.map(d=>Math.min(65535,Math.round(d*2e6/hz)))};ready()}
+$('copy').onclick=()=>{const r=cur,w=r.wires[0].bit,[l0,log]=(r.heard||r.recs)[0],idle=l0>>w&1,at=[];let u=0;log.forEach(([v,d],i)=>{u+=d;if((v^(i?log[i-1][0]:l0))>>w&1){at.push(u);u=0}});
+  const s4=at.slice(1).sort((a,b)=>a-b)[at.length>>2]||900,k=Math.max(1,Math.min(Math.floor(60e6/r.hz),Math.ceil(900/s4)));      // a faster clock for fast signals, up to the real chip's 60 MHz
+  const q=JSON.parse(call({do:'copy',l0,log,w,k,hz:r.hz}));
+  const a=chip.speak(q.prog,q.tick,w,q.data,q.last+2000),t=a.edges.slice(1).map((e,i)=>(e[0]-a.edges[i][0])/k);let worst=0,sum=0,want=0;q.lengths.forEach((d,i)=>{sum+=t[i];want+=d/k;worst=Math.max(worst,Math.abs(sum-want))});
+  answer(t,1-idle,r.hz,a.late?'This signal is too fast for the link between computer and chip, so the copy is not exact.':t.length===q.lengths.length?`The chip made all ${t.length+1} changes. The furthest one is ${time(worst/r.hz*1e6)} from where it heard it.`:`The chip made ${t.length+1} changes, but heard ${q.lengths.length+1}. This signal is too fast to copy.`,a.late)};
+$('nec').onclick=()=>{const n=Math.min(255,Math.max(0,Math.round(+$('code').value||0))),hz=4e6,g=cur.guess.find(x=>x.protocol==='nec'),addr=g.data[0];$('code').value=n;
+  const q=JSON.parse(call({do:'nec',hz})),a=chip.speak(q.prog,q.tick,0,[addr[0],addr[1],n,255-n],320000);
+  const up=a.edges.filter(e=>e[1]).map(e=>e[0]),m=[[up[0],0]];up.forEach((x,i)=>{if(i&&x-up[i-1]>4*q.tick){m.at(-1)[1]=up[i-1]+q.tick;m.push([x,0])}});m.at(-1)[1]=up.at(-1)+q.tick;const t=[];m.forEach(([a,b],i)=>{if(i)t.push(a-m[i-1][1]);t.push(b-a)});
+  const back=JSON.parse(run(JSON.stringify({recs:[[1,[[0,1000],...t.map((d,i)=>[(i+1)%2,Math.round(d)])]]],hz}))).guess[0];
+  answer(t,0,hz,`The chip flashed its LED ${up.length} times at 38 kHz. A receiver sees the wave above, and the guesser reads it back as ${NAMES[back.protocol]} button ${back.data?.[0]?.[2]??'?'}.`,a.late)};
+// ---- the hands: an Arduino on USB
+let port=null,wr=null,waiting=[],lines='';
+const ready=()=>{for(const i of['play','ir'])$(i).disabled=!(wr&&said);$('hear').disabled=!wr};
+const line=(ok,ms)=>new Promise((y,n)=>{const w={ok,y};waiting.push(w);if(ms)setTimeout(()=>{const i=waiting.indexOf(w);if(i>=0){waiting.splice(i,1);n(Error('no answer from the Arduino'))}},ms)});
+const tell=t=>wr.write(new TextEncoder().encode(t+'\n'));
+if(!navigator.serial){$('conn').disabled=true;$('cmsg').textContent='This browser or window cannot reach USB. Open demo/index.html from the project in Chrome or Edge on a computer.'}
+$('conn').onclick=async()=>{const m=$('cmsg');try{port=await navigator.serial.requestPort();await port.open({baudRate:115200});wr=port.writable.getWriter();
+    (async()=>{const d=new TextDecoder(),rd=port.readable.getReader();try{for(;;){const{value,done}=await rd.read();if(done)break;lines+=d.decode(value,{stream:true});let i;while((i=lines.indexOf('\n'))>=0){const l=lines.slice(0,i).trim();lines=lines.slice(i+1);waiting=waiting.filter(w=>!(w.ok(l)&&(w.y(l),true)))}}}catch{}wr=null;ready();m.textContent='The Arduino is disconnected.'})();
+    m.textContent='Waiting for the Arduino...';await line(l=>l.startsWith('# parrot hands'),5000);m.textContent='Connected.';ready()}
+  catch(e){m.textContent=e.name==='SecurityError'?'This window is not allowed to use USB. Open demo/index.html from the project in Chrome or Edge on a computer.':e.name==='NotFoundError'?'No port was chosen.':e.message.startsWith('no answer')?'The port opened, but the parrot_hands sketch did not answer. Load it first, and close the Serial Monitor.':'Could not connect: '+e.message;ready()}};
+$('hear').onclick=async()=>{const m=$('cmsg');$('hear').disabled=true;m.textContent='Listening on A0 to A5. Press a button on your remote.';try{const p=line(l=>l[0]==='[');await tell('L');const r=parse(await p);if(!r.length){m.textContent='Too few changes. Try again.'}else{m.textContent='Heard it.';mine(r,'Just recorded through your Arduino')}}catch(e){m.textContent=e.message}ready()};
+const send=c=>async()=>{const s=said.send;for(const i of['play','ir','hear'])$(i).disabled=true;try{const p=line(l=>/^# (played|bad)/.test(l),8000);await tell(`${c} ${c==='I'?1:1-s.first} ${s.t.slice(0,127).join(' ')} .`);const a=await p;$('said').textContent=a==='# played'?(c==='I'?'The infrared LED sent it.':'Pin 8 sent it.'):'The Arduino did not understand: '+a}catch(e){$('said').textContent=e.message}ready()};
+$('play').onclick=send('W');$('ir').onclick=send('I');
+function parse(text){const recs=[];for(const l of text.split('\n')){const s=l.trim();if(!/^\[\s*\d+\s*(,\s*\(\s*\d+\s*,\s*\d+\s*\)\s*)+\]$/.test(s))continue;const n=s.match(/\d+/g).map(Number),log=[];for(let i=1;i+1<n.length;i+=2)log.push([n[i],n[i+1]]);if(log.length>8)recs.push([n[0],log])}return recs}
+function mine(recs,note){const r=recs[0],bits=[...Array(6).keys()].filter(b=>r[1].some(([v],i)=>((v^(i?r[1][i-1][0]:r[0]))>>b)&1));document.querySelectorAll('#pick button').forEach(x=>x.setAttribute('aria-pressed',false));
+  const o={level0:r[0],log:r[1],hz:2e6,recs,wires:bits.map(b=>({bit:b,name:'A'+b})),note:note+(recs.length>1?`: ${recs.length} read together, the first one shown.`:'.'),guess:[{protocol:'unknown'}],pulses:null};cur=o;check(o);scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+$('go').onclick=()=>{const m=$('msg');m.textContent='';const recs=parse($('paste').value);if(recs.length)mine(recs,'Your recording');else m.textContent='No usable recording found. Each one is a line like [63,(62,9101),(63,8928), ...] with more than 8 changes.'};
 const fail=()=>{$('go').textContent='Python did not load';$('msg').textContent='The examples above still work. To check your own recording, try another browser or run arduino/guess_capture.py.'};
 const sc=el('script');sc.src='https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';sc.onerror=fail;
 sc.onload=async()=>{try{const py=await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/'});for(const[k,v]of Object.entries(PY))py.FS.writeFile(k,v);
   py.runPython(`
 import json, sys
 sys.path.insert(0, ".")
-import copycat
+import copycat, protocols
 from guesser import Capture, guess
 def run(s):
     d = json.loads(s); caps = [Capture(a, [tuple(x) for x in b], int(d["hz"])) for a, b in d["recs"]]
     raw = Capture(d["recs"][0][0], [tuple(x) for x in d["recs"][0][1]], int(d["hz"]))
     p = raw.active[0] if len(raw.active) == 1 and len(raw.log) > 8 else None
     return json.dumps(dict(guess=guess(*caps), pulses=copycat.describe(raw, p) if p is not None else None))
-`);run=py.globals.get('run');$('go').disabled=false;$('go').textContent='Name this signal';if(cur&&S.includes(cur))check(cur)}catch(e){console.error(e);fail()}};
+def call(s):
+    d = json.loads(s)
+    if d["do"] == "nec": return json.dumps(dict(prog=list(protocols.nec_tx(0)), tick=round(d["hz"] / 38e3 / 2)))
+    n = [x * d["k"] for x in copycat.changes(Capture(d["l0"], [tuple(x) for x in d["log"]], int(d["hz"])), d["w"])]; tick, data = copycat.wire(n)
+    return json.dumps(dict(prog=list(protocols.replay(d["w"], d["l0"] >> d["w"] & 1)), tick=tick, data=data, lengths=n, last=n[-1]))
+`);run=py.globals.get('run');const pc=py.globals.get('call');call=o=>pc(JSON.stringify(o));try{chip=await boot()}catch(e){console.error(e)}$('go').disabled=false;$('go').textContent='Name this signal';if(cur&&S.includes(cur))check(cur)}catch(e){console.error(e);fail()}};
 document.body.append(sc);
 }</script></body></html>

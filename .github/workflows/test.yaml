@@ -38,6 +38,9 @@ jobs:
           make BUS_LOG=$PWD/bus.log
           /usr/bin/python3 sigrok_check.py bus.log
 
+      - name: Compare the browser page's chip with the Verilog, clock by clock
+        run: for s in 1 3 5; do node demo/chip/check.js $s || exit 1; done
+
       - name: Test Summary
         uses: test-summary/action@v2.6
         with:

@@ -32,7 +32,7 @@ It speaks 13 protocols. Each one is a program, so new ones can be added after th
 | Every protocol program, with comments | [tools/protocols.py](tools/protocols.py) |
 | Add your own protocol, step by step | [docs/add-a-protocol.md](docs/add-a-protocol.md) |
 | The tests | [test/test.py](test/test.py), then `cd test && make` |
-| Try the guesser in a browser, on real recordings or your own | [demo/index.html](demo/index.html): download it and open it |
+| **Run the real chip in a browser**: it hears a recording, or your own remote through an Arduino, and answers | [demo/index.html](demo/index.html): download it and open it |
 | Try the listening half on an Arduino | [arduino/README.md](arduino/README.md) |
 | Known limits | [below](#known-limits) |
 | Who did what, and AI use | [below](#who-did-what-and-ai-use) |

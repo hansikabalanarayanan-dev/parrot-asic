@@ -47,3 +47,16 @@ Never connect anything above 5 V, or anything wired to mains power.
 
 ## Keeping it a fair test
 Save every recording, including the ones it gets wrong, and write down what the wires really carried **before** running the guesser. Don't change the guesser between recording and result. Then the score is a true blind result.
+
+## Let the chip answer, with parrot_hands
+`parrot_hands` listens like the sketch above and can also play. With it, the chip's real Verilog, running in a browser page, gets hands on real wires: it hears your remote through the Arduino, then answers through the Arduino.
+
+1. Load [parrot_hands/parrot_hands.ino](parrot_hands/parrot_hands.ino) onto the Uno or Mega. Keep the receiver wired as before. Close the Serial Monitor.
+2. Download [demo/index.html](../demo/index.html) and open it in Chrome or Edge on a computer. It needs internet the first time, to load Python.
+3. Click **Connect the Arduino** and pick its port. Click **Listen**, then press a button on the remote.
+4. The chip records it and the guesser names it. Click **Copy what it heard**. For an NEC remote you can also send a button it never heard.
+5. **Flash it as infrared** sends it from an infrared LED. This LED may not be in your kit. Long leg to pin 3 (pin 9 on a Mega), short leg through a 220 ohm resistor to GND, a few centimetres from the device. **Play it on pin 8** sends the same signal on a wire.
+
+Pin 8 is a 5 V output. Connect it only to an input that takes 5 V, never to a wire that something else drives. Only copy signals you are allowed to.
+
+Status: tested with the real sketch in a simulated Uno (simavr), where every change on pin 8 landed within 0.4 us and the infrared bursts within two carrier cycles. Not yet tried on a real board.
