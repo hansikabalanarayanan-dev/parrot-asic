@@ -230,7 +230,9 @@ The library was split in two by device. The guesser could be improved with one h
 
 **63% is far below our simulator's score, and it is the number to trust.** Many of the misses have a clear cause. Eight recordings are CAN FD, a newer format it was never taught. Eight are stage lights sending one value over and over, which looks like a plain square wave. Eight were 1-Wire devices, and those were a real bug: the guesser only knew 1-Wire if the recording began at a reset pulse. It now gets 11 of 11.
 
-Buses it was never taught are the other weak spot. In the blind run it correctly said "unknown" to 43 of 73 and gave the rest a wrong name. After the fixes, and with USB moved to the buses it knows, it is 40 of 60.
+Buses it was never taught are the other weak spot. In the blind run it correctly said "unknown" to 43 of 73 and gave the rest a wrong name. After the fixes, and with USB moved to the buses it knows, it was 40 of 60. It is now **44 of 60**.
+
+The gain came from asking what a wrong name had really proved. An infrared receiver's output beside its own flicker fits the rules of SPI, but it moves at most once per burst of clocks, so no data was ever seen. A wire held low reads as I2C zeros, all acknowledged. A dozen pulses of exactly the same width are not random bytes. The first two now count as support, never as proof, and the third rules out UART. We wrote these rules from the learning half, where "unknown" went from 52 to 62 of 66, and from a simulated remote. The 44 was the same before and after the I2C rule was added. This half had been studied before, so it is not a blind result. No bus the guesser knows lost a right answer.
 
 ### On our own bench
 
@@ -288,7 +290,7 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 | 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
-| Planted bugs | Weak tests | 50 of 50 caught, after new tests |
+| Planted bugs | Weak tests | 53 of 53 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.

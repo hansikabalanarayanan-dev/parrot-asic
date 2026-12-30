@@ -61,7 +61,7 @@ def try_uart(c, p):
     if _clocklike(c, p): return
     for lv in (0, 1):                                       # bytes make runs of 0s and of 1s in many lengths; codes that
         w = [x for x, v in c.pulses(p) if v == lv]; m = median(w or [0])      # keep one side constant are not UART
-        if len(w) >= 24 and sum(abs(x - m) <= max(2, .15 * m) for x in w) >= .95 * len(w): return
+        if len(w) >= 12 and sum(abs(x - m) <= max(2, .15 * m) for x in w) >= .95 * len(w): return      # 12 alike: 1 in 4,096 for random bytes
     for idle in (1, 0):
         if c.start(p) != idle or (not c.full and c.edges[p][-1][1] != idle): continue
         # pauses between bytes can have any length, so only pulses away from idle must fit the grid
@@ -191,8 +191,9 @@ def try_i2c(c, scl, sda):
         if low < 4 or low < len(ph): return
         ev, bad = worth * low - 2, 0
     elif not starts or not by or bad > 1 + .2 * (starts + len(by)): return
+    still = not any(by)                                     # a wire held low through every message reads as zeros, all acknowledged: no proof
     rise = [t for t, v in c.edges[scl] if v]; per = median([b - a for a, b in zip(rise, rise[1:])] or [GAP])
-    yield _result("i2c", ev - PENALTY * bad, dict(scl=scl, sda=sda), khz=round(c.hz / per / 1000), data=by, address=by[0] >> 1 if by else None, partial=not by)
+    yield _result("i2c", ev - PENALTY * bad, dict(scl=scl, sda=sda), khz=round(c.hz / per / 1000), data=[] if still else by, address=by[0] >> 1 if by else None, partial=still)
 
 def try_spi(c, sck, data, cs=None):
     if cs is None and not _ticks(c, sck): return
@@ -237,8 +238,10 @@ def try_spi(c, sck, data, cs=None):
     for d in data:
         v = [c.level(d, t - .5) for t, lv in ce if lv == sample_rise and any(a <= t <= b for a, b, _ in wins)]
         dec[d] = [sum(b << (7 - i) for i, b in enumerate(v[k:k + 8])) for k in range(0, len(v) - 7, 8)]
+    # Moving at most once per burst of clocks is what an infrared receiver's output does beside its own flicker. It fits SPI, but proves nothing.
+    quiet = all(len(ph[d]) <= len(wins) for d in data)
     yield _result("spi", ev - PENALTY * bad, dict(sck=sck, data=list(data), **({} if cs is None else {"cs": cs})),
-                  mode=mode, half_period=round(median(w for w, _ in c.pulses(sck))), data=dec)
+                  mode=mode, half_period=round(median(w for w, _ in c.pulses(sck))), data={} if quiet else dec, partial=quiet)
 
 def try_ps2(c, clk, d):
     if not (c.start(clk) and c.start(d)): return

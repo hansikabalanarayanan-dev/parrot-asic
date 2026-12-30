@@ -54,6 +54,9 @@ BUGS = [  # file, original text, broken text
     ("tools/guesser.py", "x = rise[i + 1:i + 1 + size] ", "x = rise[i:i + size] "),
     ("tools/guesser.py", "all(abs(x - k) < .5 for x in turns)", "any(abs(x - k) < .5 for x in turns)"),
     ("tools/guesser.py", "out[i] = r = _sound(record, r, first, [", "out[i] = r = (lambda *_: r)(record, r, first, ["),
+    ("tools/guesser.py", "data={} if quiet else dec, partial=quiet)", "data=dec)"),
+    ("tools/guesser.py", "if len(w) >= 12 and sum(abs(x - m) <= max(2, .15 * m)", "if len(w) >= 24 and sum(abs(x - m) <= max(2, .15 * m)"),
+    ("tools/guesser.py", "still = not any(by)", "still = not by"),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]

@@ -532,11 +532,31 @@ async def test_usb_low_speed_host(dut):
     assert all(2 <= g <= 7.5 for g in gaps), f"ACK must follow within 2 to 7.5 bit times: {gaps}"
     dut._log.info(f"ACK sent {gaps} bit times after the device's packet"); c.note("usb", dict(dp=dp, dm=dm), seen)
 
+def lookalike(kind):
+    """Recordings of two signals the guesser was never taught, straight into it (no chip involved): an RC-5 remote seen on two wires, its
+    raw 36 kHz flicker beside the receiver module's output (which may switch while the flicker is on, "remote A", or off, "remote B"), and a card reader (Wiegand) that pulses one wire for a 0 and the other for a 1."""
+    a, b = rnd.sample(range(8), 2); caps = []; us = lambda x: x * rnd.uniform(.98, 1.02)
+    for _ in range(3):
+        t, ev = 0, []                                                       # (time in us, wire, level)
+        if kind != "card reader":
+            lag = 4 * 27.8 + (9 if kind == "remote A" else -4)
+            for n in (32, *rnd.choices((32, 64), k=3)):
+                t0 = t; ev += [(t0 + us(lag), b, 0), (t0 + n * 27.8 + us(lag), b, 1)]
+                for k in range(n): ev += [(t0 + k * 27.8, a, 0), (t0 + k * 27.8 + us(18), a, 1)]
+                t += n * 27.8 + rnd.choice((889, 1778))
+        else:
+            for bit in rnd.sample([0, 1] * 18, 36): ev += [(t, (a, b)[bit], 0), (t + us(400), (a, b)[bit], 1)]; t += us(1490)
+        v = 1 << a | 1 << b; log = []; last = 0
+        for t, w, lv in sorted(ev)[:128]: v = v & ~(1 << w) | lv << w; log.append((v, max(1, round((t - last) * CLK_HZ / 1e6)))); last = t
+        caps.append(Capture(1 << a | 1 << b, log, CLK_HZ))
+    return caps
+
 @cocotb.test()
 async def test_identify_usb_and_remote(dut):
-    """The chip records a real mouse and a real TV remote on unknown wires; the guesser names protocol and wires and reads them.
+    """Two lookalikes must not be given a wrong name. Then the chip records a real mouse and a real TV remote on unknown wires; the guesser names protocol and wires and reads them.
     The remote is played ten times faster, which is the same as running the chip ten times slower, as the host would."""
-    from guesser import Capture
+    for kind in ("remote A", "remote B", "card reader"):
+        g = guess(*lookalike(kind)); assert {x["protocol"] for x in g} <= {"unknown", "pwm"}, f"{kind} was called {g}"
     here = Path(__file__).resolve().parent; dp, dm, ir = rnd.sample(range(8), 3)
     f = json.loads((here / "real_usb.json").read_text())[1]; c = await boot(dut); c.drive(dp, 0); c.drive(dm, 1); await ns(500)
     async def mouse():

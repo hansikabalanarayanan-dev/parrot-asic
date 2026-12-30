@@ -116,14 +116,14 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | The same 40 tests on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52598032314) | 39 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Five others run in a shorter form |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
-| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 50 of 50 caught: 22 in the chip, 28 in the programs and host tools |
+| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 53 of 53 caught: 22 in the chip, 31 in the programs and host tools |
 | Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 26 of 26 match, 12 protocols |
 | 35 protocols it was not designed for | `python3 test/exam/exam.py 100` ([how](docs/EXAM.md)) | 35 of 35, 3,500 messages |
 | 10 Mbit Ethernet frames, read by an independent receiver and by Wireshark | `python3 test/exam/ethernet_check.py 300` | 300 of 300 |
 | Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
 | Guesser on simulated signals, with decoys | `cd tools && python3 evaluate.py 1000 9091` | see below |
 
-**Real devices.** The guesser's exam uses the sigrok project's public recordings, split in half by device. Rules and guesser were committed (2a08efb) before the exam half was run once. On buses it had been taught, the guesser named 87 of 139 correctly (63%), said "unknown" to 37 and was wrong on 15. The guesser from before this study got 63 right (45%). On buses it was never taught, it correctly said "unknown" to 43 of 73. After fixing the bugs the exam found, which means it is no longer a blind test, the numbers are 93 of 139 and 40 of 60. Low-speed USB (13 of 13) and TV remotes (8 of 10) were taught later, with these recordings in view, and are scored apart. On the half used for learning it gets 348 of 369.
+**Real devices.** The guesser's exam uses the sigrok project's public recordings, split in half by device. Rules and guesser were committed (2a08efb) before the exam half was run once. On buses it had been taught, the guesser named 87 of 139 correctly (63%), said "unknown" to 37 and was wrong on 15. The guesser from before this study got 63 right (45%). On buses it was never taught, it correctly said "unknown" to 43 of 73. After fixing the bugs the exam found, which means it is no longer a blind test, the numbers are 93 of 139 and 40 of 60. Later rules against false names, written from the learning half and a simulated remote, raised the 40 to 44 of 60 (also not blind) and cost no right answer. Low-speed USB (13 of 13) and TV remotes (8 of 10) were taught later, with these recordings in view, and are scored apart. On the half used for learning it gets 348 of 369.
 
 **JTAG** came last, and got its own small exam. The guesser learned it from ten recordings of two devices and names all ten. Two other boards were kept unseen and run once: 2 of 8 right, 6 wrong. After one fix it is 4 of 8, no longer blind. These files have only one or two samples per clock pulse, too few for the main exam's rules. Every JTAG answer on these real recordings named each wire correctly.
 
@@ -135,7 +135,7 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 
 ## Known limits
 - Copying an unnamed signal works on one wire, for up to 128 changes, at about one change every 15 microseconds. Longer silences are shortened.
-- On a real bus of a kind it was never taught, the guesser may give a wrong name instead of "unknown" (20 of 60 recordings).
+- On a real bus of a kind it was never taught, the guesser may give a wrong name instead of "unknown" (16 of 60 recordings).
 - The chip design has only been tested in simulation. My Elegoo test covers the listening idea and the guesser, not the chip.
 - Listening cannot tell which SPI data wire is MOSI and which is MISO.
 - Noisy SPI is less reliable at high speed: 97% right above 3 MHz, 99% below (3,000 simulated recordings).

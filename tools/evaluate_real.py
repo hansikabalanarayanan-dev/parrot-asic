@@ -18,6 +18,8 @@ Rules (committed before the exam half was ever run):
   lifted for JTAG alone. "wires" counts the answers that also put the right name on every wire.
 - I2S was taught later still, from the standard and evaluate.py only. The library has one usable I2S recording, in the exam half.
   It was run once, after the guesser was finished: right.
+- Rules against wrong names (equal pulses, wires that never carry data) came last, from the learning half and a simulated remote in
+  test.py. The exam half went from 40 to 44 of 60 "unknown" on untaught buses. It had been studied before, so this is not blind.
 """
 import configparser, hashlib, re, sys, zipfile
 from collections import Counter, defaultdict
