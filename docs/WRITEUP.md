@@ -16,7 +16,7 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **It passed an exam it wasn't built for.** 35 more protocols, chosen by a published rule, with new programs and no change to the chip. This is sending only, in simulation.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 26 of Parrot's transmissions exactly as sent, in 12 protocols.
-- **All 40 tests pass.** Of the first 38, 37 also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
+- **All 40 tests pass.** 39 of them also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
 - **If it can't name a signal, it can copy it.** In simulation it repeated 55 of 78 real signals it had never been taught, and flagged the other 23 as too fast.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
@@ -283,7 +283,7 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 | Check | What it catches | Result |
 |---|---|---|
 | 40 tests with separate device models | Wrong behavior at the pins | All pass |
-| The first 38 on the final gates | Errors added by synthesis and layout | 37 pass, 1 skipped as too slow |
+| The same 40 on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 26 of 26 match |
 | 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |

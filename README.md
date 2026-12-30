@@ -113,7 +113,7 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | Check | How to run | Result |
 |---|---|---|
 | Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 40 of 40 pass |
-| The first 38 of them (all but listening to I2S and Ethernet) on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52447552428) | 37 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Four others run in a shorter form |
+| The same 40 tests on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52598032314) | 39 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Five others run in a shorter form |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
 | Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 50 of 50 caught: 22 in the chip, 28 in the programs and host tools |
