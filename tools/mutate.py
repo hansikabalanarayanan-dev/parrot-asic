@@ -57,6 +57,10 @@ BUGS = [  # file, original text, broken text
     ("tools/guesser.py", "data={} if quiet else dec, partial=quiet)", "data=dec)"),
     ("tools/guesser.py", "if len(w) >= 12 and sum(abs(x - m) <= max(2, .15 * m)", "if len(w) >= 24 and sum(abs(x - m) <= max(2, .15 * m)"),
     ("tools/guesser.py", "still = not any(by)", "still = not by"),
+    ("tools/guesser.py", "proof |= len(bits) > 9 and two > 2", "proof |= two > 2"),
+    ("tools/guesser.py", "370 < long / len(cur) < 464", "True"),
+    ("tools/guesser.py", "h = cur + [idle] * (len(cur) % 2)", "h = cur + [1 - idle] * (len(cur) % 2)"),
+    ("tools/guesser.py", "idle = next((v for w, v in pl if w >= 1080), c.start(p))", "idle = c.start(p)"),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]

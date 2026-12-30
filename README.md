@@ -17,8 +17,8 @@ It speaks 13 protocols. Each one is a program, so new ones can be added after th
 ![Parrot records two unknown wires, identifies I2C, then loads a program to speak it](docs/img/listen-identify-talk.png)
 
 ## In short
-- **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right. Later it learned USB: it names all 13 usable recordings of real low-speed devices, and finds D+ and D-. Now it also finds JTAG debug ports and tells the four wires apart, though on two unseen boards it managed only 2 of 8 ([why](docs/WRITEUP.md#finding-a-debug-port)). The latest addition is I2S sound: it named all three wires of the one real recording available, which played no part in teaching it.
-- **If it can't name a signal, it can copy it.** In simulation it heard 78 real signals it was never taught, from humidity sensors to model trains, and repeated 55 of them, every change within a quarter of a microsecond. The other 23 were too fast, and the chip flagged every one.
+- **It identifies a bus before talking to it.** The answer comes with its evidence, or is "unknown". On recordings of real devices it had never seen, it got 63% right. Later it learned USB: it names all 13 usable recordings of real low-speed devices, and finds D+ and D-. Now it also finds JTAG debug ports and tells the four wires apart, though on two unseen boards it managed only 2 of 8 ([why](docs/WRITEUP.md#finding-a-debug-port)). It learned I2S sound too: it named all three wires of the one real recording available, which played no part in teaching it. It also names DALI lighting now, so it can recognise every protocol it speaks.
+- **If it can't name a signal, it can copy it.** In simulation it heard 78 real signals it had not been taught, from humidity sensors to model trains, and repeated 55 of them, every change within a quarter of a microsecond. The other 23 were too fast, and the chip flagged every one.
 - **It learned seven protocols after its layout was finished**: SWD, 1-Wire, CAN, TV remotes, low-speed USB, I2S sound and DALI lighting. `git diff 26b9667 -- src` prints nothing.
 - **It passed an exam it wasn't built for.** I published the rule first: every protocol sigrok can read on eight wires or fewer, except those Parrot already spoke. That left 35. With new programs and no change to the chip, sigrok reads all 35 exactly as sent, in simulation, sending only ([rule, result and limits](docs/EXAM.md)).
 - **Other people's work checks it.** sigrok's decoders read everything it sends, and it reads real recordings of a USB mouse and four infrared remotes.
@@ -116,7 +116,7 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | The same 40 tests on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52598032314) | 39 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Five others run in a shorter form |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
-| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 53 of 53 caught: 22 in the chip, 31 in the programs and host tools |
+| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 57 of 57 caught: 22 in the chip, 35 in the programs and host tools |
 | Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 26 of 26 match, 12 protocols |
 | 35 protocols it was not designed for | `python3 test/exam/exam.py 100` ([how](docs/EXAM.md)) | 35 of 35, 3,500 messages |
 | 10 Mbit Ethernet frames, read by an independent receiver and by Wireshark | `python3 test/exam/ethernet_check.py 300` | 300 of 300 |
@@ -129,7 +129,9 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 
 **I2S sound** was taught from the standard and simulation only. The library has one usable I2S recording, from one device. It played no part in the teaching and was run once, after the guesser was finished: right, all three wires. One recording is a good sign, not a score. No other answer in the library changed.
 
-**Simulated signals**, 1,000 per type (a seed not used while tuning), 4% jitter, noise spikes, filter on: UART, I2C, WS2812, PS/2, CAN and 1-Wire 100%, SPI without select 99.3%, SPI 97.8%, PWM 94.8%, SWD 88.3%, JTAG 82.8% (95.6% without the noise spikes), I2S 78.1%. I2S often needs a second recording, and the host tool asks for one by itself: then it is 98.1%. Signals it was never taught were called "unknown" 98.2-100% of the time. This simulator was written with the guesser, which is why it scores so much higher than real devices do.
+**DALI lighting** was taught last. The library has one DALI recording. The guesser used to call it "unknown" and now names it. Part of it was in view while the rules were written, so this is not a blind result. No other answer in the library changed.
+
+**Simulated signals**, 1,000 per type (a seed not used while tuning), 4% jitter, noise spikes, filter on: UART, I2C, WS2812, PS/2, CAN and 1-Wire 100%, DALI 99.7%, SPI without select 99.3%, SPI 97.8%, PWM 94.8%, SWD 88.3%, JTAG 82.8% (95.6% without the noise spikes), I2S 78.1%. One DALI rule was tightened after a look at this run; two fresh seeds gave 99.9% and 99.3%. I2S often needs a second recording, and the host tool asks for one by itself: then it is 98.1%. Signals it was never taught were called "unknown" 98.2-100% of the time. This simulator was written with the guesser, which is why it scores so much higher than real devices do.
 
 Bug planting found gaps in the tests (jump conditions, full buffers, one pin guard, the noise filter, illegal CAN bit patterns). New tests now cover them.
 
@@ -145,7 +147,7 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
 - JTAG needs a clean recording that shows a chip's ID or an instruction. Without one, the guesser usually says "SPI". If TDI and TDO start alike, it can swap them.
 - I2S has close relatives that start the data one clock earlier or carry more than two channels. The guesser does not tell the first kind apart, so its samples would be off by one bit, and it was not taught the second.
-- The guesser does not recognise two-wire cJTAG, DALI, full-speed USB, remote CAN frames, or 1-Wire at overdrive speed.
+- The guesser does not recognise two-wire cJTAG, full-speed USB, remote CAN frames, or 1-Wire at overdrive speed. For DALI it needs one command with some variety in its bits: "all lamps off" alone looks too much like a square wave.
 
 ## Who did what, and AI use
 **Me (Hansika Balanarayanan).** I lead the project. I chose the contest, set the goal, set up this repository and directed the AI sessions that built each part. I wired up the Elegoo listener, tracked down its wiring faults and made the recordings in `arduino/recordings/`. I also asked for something people could see and build, which led to the FPGA prototype, and for a comparison with other entries, which led to the real-device exam.

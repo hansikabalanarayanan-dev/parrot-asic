@@ -536,9 +536,33 @@ def try_nec(c, p):
         i += 67
     if codes: yield _result(kind, ev - PENALTY * bad, dict(ir=p), data=codes)
 
+def try_dali(c, p):
+    """DALI, the lighting bus. Manchester code at one fixed speed: every bit has an edge in its middle, half a bit lasts 416.7 us,
+    give or take a tenth. A single pulse may be further off, because slow parts stretch one level at the other's expense, but the average
+    of a frame may not. A command is a start bit and 16 bits (24 from newer controllers), a lamp's answer a start bit and 8. Some
+    interface circuits turn the signal upside down."""
+    us = c.hz / 1e6; pl = [(w / us, v) for w, v in c.pulses(p)]; ev, bad, out, cur, long, proof = 0., 0, [], [], 0, False
+    if 1080 * us >= GAP: return
+    idle = next((v for w, v in pl if w >= 1080), c.start(p))     # the level the wire rests at, also when the recording began inside a frame
+    def close():
+        nonlocal ev, bad, proof
+        h = cur + [idle] * (len(cur) % 2); bits = [int(b == idle) for b in h[1::2]]; two = sum(cur[k] == cur[k - 1] for k in range(1, len(cur)))
+        if len(bits) in (9, 17, 25) and bits[0] and 370 < long / len(cur) < 464 and all(a != b for a, b in zip(h[::2], h[1::2])):
+            ev += 4 + .7 * len(cur) + two                    # length, pulse widths, and every double pulse in a place where one is allowed
+            proof |= len(bits) > 9 and two > 2               # other lighting buses also send 9 bits, and equal pulses are only a square wave
+            out.append([sum(b << 7 - k for k, b in enumerate(bits[j:j + 8])) for j in range(1, len(bits), 8)])
+        else: bad += 1
+    for w, v in pl + ([] if c.full else [(9999, c.final >> p & 1)]):
+        n = 1 if 270 < w < 560 else 2 if 610 < w < 1080 else 9          # 9: no such pulse, so this frame is not DALI
+        if v == idle and w >= 1080:                          # the wire rests: the frame is over
+            if cur: close()
+            cur, long = [], 0
+        else: cur += [v] * n; long += w
+    if len(out) > bad: yield _result("dali", ev - PENALTY * bad, dict(data=p), inverted=not idle, data=out, partial=not proof)
+
 def hypotheses(c, pins):
     for p in pins:
-        for f in (try_uart, try_ws2812, try_pwm, try_can, try_onewire, try_nec): yield from f(c, p)
+        for f in (try_uart, try_ws2812, try_pwm, try_can, try_onewire, try_nec, try_dali): yield from f(c, p)
     for a, b in permutations(pins, 2):
         yield from try_i2c(c, a, b); yield from try_ps2(c, a, b); yield from try_usb(c, a, b)
         if len(c.edges[a]) >= 24:

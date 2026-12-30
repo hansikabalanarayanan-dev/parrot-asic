@@ -192,6 +192,19 @@ def i2s(r, j, sides=8):
                 w.t += h - lag; w.set(k, 1, jj); w.t += h
         last = word & 1; side = 1 - side
     return w, dict(sck=k, ws=s, sd=d)
+def dali(r, j):
+    """Lamps being dimmed and questioned. Controller and lamps each have their own clock, up to 10% off, and a slow optocoupler that stretches
+    one level at the other's expense. Commands of 16 or 24 bits; some get an answer of 8."""
+    p, = pins(r, 1); up = r.random() < .75; w = Wave(r, {p: int(up)}); own, lamp = [416.67e-6 * r.uniform(.9, 1.1) for _ in range(2)]; lean = r.uniform(-.08, .08)
+    def frame(h, by):
+        for b in [1] + [x >> i & 1 for x in by for i in range(7, -1, -1)]:
+            for v in (1 - b, b): w.set(p, v ^ (not up), j * h); w.t += h * (1 + lean * (1 if v else -1))
+        w.set(p, int(up), j * h)
+    for _ in range(r.randrange(1, 5)):
+        frame(own, rb(r, 2 if r.random() < .8 else 3))
+        if r.random() < .4: w.t += r.uniform(7, 22) * own; frame(lamp, rb(r, 1))
+        w.t += r.uniform(24, 100) * own
+    return w, dict(data=p)
 # --- decoys: never taught
 def d_encoder(r, j):
     """Turning knob (quadrature): two wires in step, like a clock and data."""
@@ -227,7 +240,7 @@ def d_can(r, j):
             if run == 5: v = 1 - v; w.set(p, v, j * T); w.t += T; run, last = 1, v
         w.set(p, 1); w.t += T; w.set(p, 0); w.t += T; w.set(p, 1); w.t += 12 * T
     return w, {}
-KINDS = dict(uart=uart, i2c=i2c, spi=spi, spi_no_cs=lambda r, j: spi(r, j, False), ws2812=ws, ps2=ps2, pwm=pwm, can=can, onewire=onewire, swd=swd, jtag=jtag, i2s=i2s,
+KINDS = dict(uart=uart, i2c=i2c, spi=spi, spi_no_cs=lambda r, j: spi(r, j, False), ws2812=ws, ps2=ps2, pwm=pwm, can=can, onewire=onewire, swd=swd, jtag=jtag, i2s=i2s, dali=dali,
              **{"decoy: random edges": d_noise, "decoy: Manchester": d_manchester, "decoy: damaged CAN": d_can, "decoy: TV remote": d_infrared, "decoy: turning knob": d_encoder})
 
 def wilson(k, n, z=1.96):

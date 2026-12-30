@@ -20,6 +20,7 @@ Rules (committed before the exam half was ever run):
   It was run once, after the guesser was finished: right.
 - Rules against wrong names (equal pulses, wires that never carry data) came last, from the learning half and a simulated remote in
   test.py. The exam half went from 40 to 44 of 60 "unknown" on untaught buses. It had been studied before, so this is not blind.
+- DALI was taught after that. The library has one DALI recording (learning half): "unknown" before, right now. Part of it was in view.
 """
 import configparser, hashlib, re, sys, zipfile
 from collections import Counter, defaultdict
@@ -28,12 +29,12 @@ import numpy as np
 from guesser import Capture, investigate
 HZ = 60_000_000
 TAUGHT = ("uart", "i2c", "spi", "ps2", "can", "onewire", "swd", "pwm", "ws2812")
-LATER = ("usb", "nec", "jtag", "i2s")                               # taught after the exam: scored apart. For usb and nec these recordings were in view, so never a blind result
+LATER = ("usb", "nec", "jtag", "i2s", "dali")                       # taught after the exam: scored apart. For usb, nec and dali these recordings were in view, so never a blind result
 # folder prefix -> what is on the wires; the longest match counts
 LABELS = {**{k: k for k in TAUGHT}, "avr_isp": "spi", "dmx512": "uart", "arm_trace": "uart", "lens_mounts": "uart", "usb/hid/serial": "uart",
           "rfid/em4100/rdm630": "uart", "rfid/em4102/rdm630": "uart", "rfid/fk4100/rdm630": "uart", "led/ws281": "ws2812", "led/ws2801": "spi",
           "led/5050rgbset_led_strip": "relative", "display/ssd1306/ssd1306-i2c": "i2c", "display/ssd1306/ssd1306-spi": "spi", "display/st7735": "spi", "sdcard/spi_mode": "spi", "nfc/st25r39xx": "spi",
-          "ir/nec": "nec", "jtag": "jtag", "jtag/cjtag": "relative", "i2s": "i2s", "usb/hid/mouse/logitech_rx250": "usb", "usb/hid/keyboard_mouse_combo": "usb", "usb/setup/usb_reset_and_setup_lowspeed": "usb",
+          "ir/nec": "nec", "jtag": "jtag", "jtag/cjtag": "relative", "i2s": "i2s", "dali": "dali", "usb/hid/mouse/logitech_rx250": "usb", "usb/hid/keyboard_mouse_combo": "usb", "usb/setup/usb_reset_and_setup_lowspeed": "usb",
           "misc/1mhz_clock": "pwm", "misc/square_wave": "pwm"}
 # clock + data buses that are close relatives of SPI or I2C: calling them that is neither clearly right nor clearly wrong
 for k in ("mdio microwire dac mouse_sensors caliper sle44xx avr_pdi tdm_audio aud vfd led/hub75 display xy2-100 signature sht7x "

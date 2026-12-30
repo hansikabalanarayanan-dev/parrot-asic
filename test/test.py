@@ -379,11 +379,32 @@ async def dali_talk(c, dut, half, real):
     lamp["cut"] = None; assert await say(me << 1 | 1, 0xA0) == [me << 1 | 1, 0xA0, 9], "did not recover"
     g.cancel(); wire.cancel()
 
+async def dali_overheard(c, half, fast):
+    """Before Parrot says anything: somebody else's controller dims a lamp and questions it. The chip records, the guesser must name the
+    bus and read every byte. Both senders have their own clock. The recording is played `fast` times too fast, so its clock counts as slower."""
+    async def frame(p, h, by, up):
+        for b in [1] + [x >> i & 1 for x in by for i in range(7, -1, -1)]:
+            for v in (1 - b, b): c.drive(p, v ^ (not up)); await ns(h)
+        c.drive(p, int(up))
+    async def hear(p, frames, up):
+        c.drive(p, int(up)); await ns(half)
+        async def talk():
+            for h, by, wait in frames: await frame(p, h * half, by, up); await ns(wait * half)
+        r = await c.listen(talk); c.drive(p, None); r.hz = CLK_HZ // fast; return r
+    for up in (True, False):                                 # some interface circuits turn the signal upside down
+        p = rnd.randrange(8); by = [[rnd.randrange(256) for _ in range(n)] for n in (2, 2, 1, 3)]; r = await hear(p, [(1.09, by[0], 30), (1.09, by[1], 9), (.92, by[2], 30), (1.09, by[3], 30)], up); late = Capture(r.log[0][0], r.log[1:], r.hz); g = guess(r)
+        assert len(g) == 1 and g[0]["protocol"] == "dali" and g[0]["pins"] == dict(data=p) and g[0]["data"] == by and g[0]["inverted"] != up, g
+        g = guess(late); assert g[0]["protocol"] == "dali" and g[0]["data"] == by[1:] and g[0]["inverted"] != up, ("recording began inside a frame", g)
+    # DSI, DALI's older relative, has the same code and speed but only ever 9 bits. A bus a quarter slower is not DALI either.
+    p = rnd.randrange(8); assert "dali" not in [x["protocol"] for x in guess(await hear(p, [(1, [rnd.randrange(256)], 30) for _ in range(5)], True))]
+    assert "dali" not in [x["protocol"] for x in guess(await hear(p, [(1.25, [0x35, rnd.randrange(256)], 30) for _ in range(3)], True))]
+
 @cocotb.test()
 async def test_dali_lights(dut):
-    """DALI, the lighting bus in buildings. A model lamp with its own clock checks every pulse, dims, and answers questions;
-    another address must get silence. One command lasts 16 ms, so only the first exchange runs at the real speed and the rest
+    """DALI, the lighting bus in buildings. First the guesser must recognise somebody else's lamps. Then a model lamp with
+    its own clock checks every pulse, dims, and answers questions; another address must get silence. One command lasts 16 ms, so only the first exchange runs at the real speed and the rest
     40 times faster (on gates, all of it)."""
+    await dali_overheard(await boot(dut), 1e9 / 2400 / 40, 40)
     for fast in (40,) if "yes" in (os.environ.get("GATES"), os.environ.get("FAST")) else (1, 40): await dali_talk(await boot(dut), dut, 1e9 / 2400 / fast, fast == 1)
 
 @cocotb.test()

@@ -167,7 +167,7 @@ The guesser treats this as a question of evidence. Every protocol it knows is a 
 - **An answer needs at least 10 bits.** If the checks were independent, luck would get there less than once in 1,000 tries.
 - **Below that, it says "unknown".** A wrong answer costs more time than no answer.
 
-It runs on the host, so it can keep learning after the chip is made. CAN, 1-Wire and SWD were added that way, and later USB, TV remotes, JTAG and I2S sound.
+It runs on the host, so it can keep learning after the chip is made. CAN, 1-Wire and SWD were added that way, and later USB, TV remotes, JTAG, I2S sound and DALI lighting. It can now recognise every protocol that Parrot speaks.
 
 USB is the clearest case. Given two unknown wires, the guesser finds which is D+, takes the packets apart and checks their checksums. It named all 13 usable recordings of real low-speed devices, and 8 of 10 real TV remotes. We had those recordings while writing it, so this is not a blind result. Full-speed USB is too fast for Parrot to time, and it stays "unknown".
 
@@ -199,11 +199,23 @@ The difference is rhythm. One I2S wire swaps between left and right after every 
 
 In simulation, the chip overhears a stranger's music player, the guesser names its three wires and reads the samples, and Parrot takes over and plays its own.
 
+### Hearing the lights
+
+DALI was the last protocol Parrot could speak but not recognise. The guesser now checks three things: every bit changes in its middle, half a bit lasts 417 microseconds give or take a tenth, and a message is exactly 17 or 25 bits long, or 9 for a lamp's answer.
+
+The hard part is what else looks like this. DSI, an older lighting bus, uses the same code at the same speed, but only ever sends 9 bits. So 9-bit messages alone stay "unknown". So does a message made almost entirely of equal pulses, because a turning knob can make one by chance.
+
+- **In simulation**, one noisy recording is enough 99.7% of the time, with controller and lamps each up to 10% off speed. One rule was tightened after a look at that run, so we repeated it with two fresh seeds: 99.9% and 99.3%.
+- **On a real device: 1 of 1, but not blind.** The sigrok library has one DALI recording, and part of it was in view while we wrote the rules.
+- **Nothing else moved.** Every other answer on the library stayed the same.
+
+In the chip's test, Parrot first overhears a stranger's controller and lamp, and the guesser reads every byte they say, even if the recording begins in the middle of a message.
+
 ### When it can't name a signal, it copies it
 
 "Unknown" used to be the end. Now the chip can repeat what it heard, change by change, without knowing what it means. That needed one new program of 20 instructions, again with nothing changed in `src/`.
 
-The real test was every one-wire recording in the sigrok library that Parrot had never been taught and rightly called "unknown": 78 of them. They include humidity sensors, radio clocks, model trains, TVs talking over HDMI, weather stations and phone chargers. 29 are humidity sensors, so the count leans towards them. In simulation, the chip heard each one and said it again:
+The real test was every one-wire recording in the sigrok library that Parrot had not been taught at that point and rightly called "unknown": 78 of them. They include humidity sensors, radio clocks, model trains, TVs talking over HDMI, weather stations and phone chargers. 29 are humidity sensors, so the count leans towards them. In simulation, the chip heard each one and said it again:
 
 - **55 of 78 came out right**, every change within a quarter of a microsecond.
 - **19 were too fast**, among them USB Power Delivery, digital audio and a car network.
@@ -218,7 +230,7 @@ Copying is not understanding. Many devices check a counter or a password that ch
 
 ### The exam we didn't write
 
-In our own simulator the guesser looks excellent: eight of twelve signal types score above 97%. But that simulator was built alongside the guesser, so the two can share blind spots.
+In our own simulator the guesser looks excellent: nine of thirteen signal types score above 97%. But that simulator was built alongside the guesser, so the two can share blind spots.
 
 So we gave it a harder exam. The [sigrok project](https://sigrok.org) keeps a public library of logic analyzer recordings: thermometers, memory chips, game controllers, stage lights, motor drivers. We replayed them exactly as Parrot would record them, with 60 MHz time stamps, 128 changes and the same timer limit.
 
@@ -232,7 +244,7 @@ The library was split in two by device. The guesser could be improved with one h
 
 Buses it was never taught are the other weak spot. In the blind run it correctly said "unknown" to 43 of 73 and gave the rest a wrong name. After the fixes, and with USB moved to the buses it knows, it was 40 of 60. It is now **44 of 60**.
 
-The gain came from asking what a wrong name had really proved. An infrared receiver's output beside its own flicker fits the rules of SPI, but it moves at most once per burst of clocks, so no data was ever seen. A wire held low reads as I2C zeros, all acknowledged. A dozen pulses of exactly the same width are not random bytes. The first two now count as support, never as proof, and the third rules out UART. We wrote these rules from the learning half, where "unknown" went from 52 to 62 of 66, and from a simulated remote. The 44 was the same before and after the I2C rule was added. This half had been studied before, so it is not a blind result. No bus the guesser knows lost a right answer.
+The gain came from asking what a wrong name had really proved. An infrared receiver's output beside its own flicker fits the rules of SPI, but it moves at most once per burst of clocks, so no data was ever seen. A wire held low reads as I2C zeros, all acknowledged. A dozen pulses of exactly the same width are not random bytes. The first two now count as support, never as proof, and the third rules out UART. We wrote these rules from the learning half, where "unknown" went from 52 to 62 of 66 at the time, and from a simulated remote. The 44 was the same before and after the I2C rule was added. This half had been studied before, so it is not a blind result. No bus the guesser knows lost a right answer.
 
 ### On our own bench
 
@@ -264,7 +276,7 @@ This tests the recorder's idea and the guesser on real wires, with two remotes a
 
 ### Under controlled noise
 
-![Accuracy in simulation: eight of twelve signal types score above 97 percent, PWM 94.8 percent, SWD 88.3 percent, JTAG 82.8 percent, I2S lowest at 78.1 percent](img/guesser-accuracy.png)
+![Accuracy in simulation: nine of thirteen signal types score above 97 percent, PWM 94.8 percent, SWD 88.3 percent, JTAG 82.8 percent, I2S lowest at 78.1 percent](img/guesser-accuracy.png)
 
 *1,000 simulated recordings per signal type, using a random seed kept out of tuning, with 4% timing jitter, noise spikes and the chip's noise filter on. Black marks show 95% confidence intervals.*
 
@@ -290,7 +302,7 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 | 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
-| Planted bugs | Weak tests | 53 of 53 caught, after new tests |
+| Planted bugs | Weak tests | 57 of 57 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.
@@ -340,7 +352,7 @@ Every use needs a host to load the programs, and equipment at other voltages nee
 ## What it can't do
 
 - On a real bus of a kind it was never taught, the guesser may still give a wrong name instead of "unknown".
-- The guesser can't identify DALI, although Parrot can speak it. It doesn't tell I2S from a close relative that starts the data one clock earlier, which would shift the samples by one bit. JTAG needs a clean recording that shows a chip's ID or an instruction. Full-speed USB is too fast to speak or identify.
+- The guesser doesn't tell I2S from a close relative that starts the data one clock earlier, which would shift the samples by one bit. JTAG needs a clean recording that shows a chip's ID or an instruction. Full-speed USB is too fast to speak or identify.
 - 10 Mbit Ethernet is send only: one short broadcast frame at a time, on one wire, so it needs an outside driver. It does not send the pulses that keep a real port awake.
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.
