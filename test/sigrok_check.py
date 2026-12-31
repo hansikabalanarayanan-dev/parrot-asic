@@ -59,7 +59,7 @@ def check(r):
     if k == "can":
         got = sigrok(r, 20_000_000, "can" + o, "can"); t = " | ".join(got)
         data = [int(m, 16) for m in re.findall(r"Data byte \d+: 0x(\w+)", t)]
-        ident = re.search(r"Identifier: \d+ \(0x(\w+)\)", t); return bool(ident) and int(ident[1], 16) == said["id"] and data == said["data"] and "error" not in t.lower(), got
+        ident = re.search(r"Identifier: \d+ \(0x(\w+)\)", t); return bool(ident) and int(ident[1], 16) == said["id"] and data == said["data"] and "error" not in t.lower() and ("ACK slot: ACK" in t or not said.get("acked")), got
 
 if __name__ == "__main__":
     good, all_, spoiled = Counter(), Counter(), 0

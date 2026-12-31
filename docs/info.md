@@ -26,6 +26,8 @@ Parrot has two small programmable engines and a passive listener. A host loads p
 
 **CAN:** run `can_tx` on one engine and `can_rx` on the other, through a CAN transceiver. `tools/can_frame.py` builds and checks the frames.
 
+**Answering a CAN node that is alone on its bus:** load `can_ack` instead of `can_tx`, with the same period, the transmit pin in its pin mask, the receive pin as jump pin, and a trap on the receive pin that needs the transmit pin high (14 = A0 + receive pin, 16 = address of `edge`, 17 = receive pin + 8 x transmit pin). It pulls low in the acknowledge bit of every data frame it can follow. It does not check the checksum. If it meets a CAN FD frame it raises its flag and halts.
+
 **USB (low speed, host side):** load `usb_tx` on one engine and `usb_rx` on the other, both with a period of 40 at 60 MHz. `tools/usb_packet.py` builds and checks the packets; bytes from `usb_rx` go through `flip()` first. To send an ACK on time, queue 01, 80, D2 before the device's answer ends.
 
 **I2S sound:** load `i2s` with a period of 60,000,000 / (64 x sample rate) and send 16-bit samples, high byte first, left then right. `docs/add-a-protocol.md` explains the program line by line.

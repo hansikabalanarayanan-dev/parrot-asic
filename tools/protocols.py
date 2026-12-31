@@ -397,6 +397,81 @@ def can_rx(rx):
         ldi y 7
         jmp bit""", rx=rx)
 
+def can_ack(rx, tx):
+    """CAN acknowledger, for a bus where nobody else answers. A CAN sender repeats its frame until some other node pulls the
+    wire low for one bit near the end. This program follows each frame (11- or 29-bit identifier), skips the stuff bits,
+    reads the length and pulls low in exactly that bit. tick = 1 bit, jpin = rx, trap = (rx, tx, 1) -> 'edge': every edge
+    corrects the timer, except while the chip itself pulls low. It cannot check the checksum, so it also acknowledges a
+    damaged frame if its stuff bits still fit. On a CAN FD frame it raises the flag and stops, because the rest would not
+    make sense to it. Run can_rx on the other engine to read the frames.
+
+    x = bits left in this part of the frame, y = equal bits still allowed. The tx register holds the part: 0 = up to the
+    bit that tells the two identifier sizes apart, 2 = the rest of a long identifier, 1 = the length, more = after that."""
+    return assemble("""
+        set tx 1
+        ldi x 255           ; may start in the middle of a frame: wait for a quiet wire first
+        ldi y 4
+        jmp more
+  edge: sync half           ; every edge corrects the timer
+        jmp y-- real
+        ldi y 4             ; the bit after five equal ones is only stuffing
+        @ nop
+        jmp more
+  real: ldi y 4
+        @ nop
+ count: in rx msb
+        jmp x-- more
+        mov x tx            ; this part is complete: which one was it?
+        jmp x-- not0
+        mov rx tx
+        in tx msb           ; (the chip's own tx wire is high: a handy 1)
+        mov tx rx           ; part 1 next: a spare bit and the length
+        ldi x 4
+        jmp !pin more
+        out rx msb          ; no, part 2: a long identifier. ("out rx" only moves the
+        ldi x 19            ; register: the host does not let this engine drive rx)
+        jmp more
+  not0: jmp x-- not1
+        mov tx rx           ; length read
+        in rx
+        in rx
+        in rx
+        in rx
+        jmp rx0 fd          ; the spare bit is 1 only in CAN FD
+        mov rx tx
+        in tx msb
+        in tx msb
+        in tx msb           ; 8 x length + 7: all the data and 8 bits of the checksum
+        mov tx rx
+        mov x tx
+        jmp more
+  not1: jmp x-- tail
+        jmp pin fd
+        out rx              ; back to part 1
+        ldi x 4
+        jmp more
+  tail: mov rx tx
+        jmp rx0 sum
+        jmp !pin rest
+        sync half           ; next tick: the acknowledge bit begins
+        ldi x 255
+        @ set tx 0
+        @ set tx 1
+        ldi y 4
+        jmp more
+   sum: out rx msb
+        ldi x 7             ; the last 7 bits of the checksum and the bit after it
+        jmp more
+    fd: flag
+        halt
+  rest: ldi x 12            ; six equal bits: the frame is over, and the next edge starts a new one
+        ldi y 0
+        out rx msb          ; after a few quiet bits the part is 0 again
+        out rx msb
+  more: @ nop               ; no edge for a whole bit: the same level again
+        jmp y-- count
+        jmp rest""", rx=rx, tx=tx)
+
 def dali_tx(tx):
     """DALI, the two-wire bus for lights in buildings, sending side. tick = half a bit (416.7 us). Queue the number of bytes
     minus one, then the bytes through usb_packet.flip(). Manchester code: a 1 is low then high, a 0 is high then low."""

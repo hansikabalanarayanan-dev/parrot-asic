@@ -15,8 +15,8 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **Seven of those were added after the first layout passed**, low-speed USB among them. They needed new programs and no change to the chip.
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **It passed an exam it wasn't built for.** 35 more protocols, chosen by a published rule, with new programs and no change to the chip. This is sending only, in simulation.
-- **Software we didn't write agrees with it.** The sigrok project's decoders read all 26 of Parrot's transmissions exactly as sent, in 12 protocols.
-- **All 40 tests pass.** 39 of them also passed on the chip's final gates, and one is too slow to simulate there. Formal proofs cover every possible program.
+- **Software we didn't write agrees with it.** The sigrok project's decoders read all 28 of the signals we gave them exactly as sent, in 12 protocols.
+- **All 41 tests pass.** 39 of them also passed on the chip's final gates. One is too slow to simulate there, and the newest checks a program only. Formal proofs cover every possible program.
 - **If it can't name a signal, it can copy it.** In simulation it repeated 55 of 78 real signals it had never been taught, and flagged the other 23 as too fast.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
@@ -116,7 +116,7 @@ Two CAN nodes never have exactly the same clock. Here the trap is set to fire on
 | WS2812 LEDs | 9 | Pulse widths within 40 ns |
 | **SWD** | 24 | Reads an ARM debug port's ID at 1 and 3.75 MHz |
 | **1-Wire** | 29 | Finds a device and reads its serial number, checksum included |
-| **CAN** | 11 send, 8 receive | 125 and 500 kbit/s, damaged frames rejected |
+| **CAN** | 11 send, 8 receive, 63 acknowledge | 125 and 500 kbit/s, damaged frames rejected, a lone node answered in the right bit |
 | **TV remote (NEC)** | 42 send, 20 receive | 38 kHz light, "key held" repeats, 27 button presses from four real remotes |
 | **USB, low speed** | 41 send, 25 receive | Reads a device's descriptor and gives it an address; 77 real packets from a mouse and a device being set up |
 | **I2S sound** | 25 send | 16-bit stereo at 8,000 and 44,100 samples per second; a gap in the sound raises the "late" flag |
@@ -143,6 +143,20 @@ Low-speed USB is one of the competition's stretch goals, and this write-up used 
 In the test, Parrot resets a model device whose clock is 1.2% off, reads its descriptor, gives it an address and exchanges data with it. The model checks every bit. The receiving engine was also given recordings of a real Logitech mouse and a real device being set up, at full speed. It heard the same 77 packets that sigrok's decoder found.
 
 The host computer still calculates the checksums. The queued ACK goes out even if the device's data was damaged, so the host has to check it and ask again. Parrot plays the host here, not the device.
+
+### Answering a lonely CAN node
+
+A CAN node never just sends. Near the end of every frame it leaves one bit open, and some other node must pull the wire low there. If nobody does, it sends the same frame again, and again. So a car part alone on a workbench gets stuck on its first message, and a tool that only listens can't help it.
+
+This write-up used to list that as something Parrot can't do. The host is too far away to answer in time, so the chip has to find the bit by itself. It must drop the stuffing bits, tell short identifiers from long ones, read the length and count to the end, while every edge corrects its clock. That takes 63 of the 64 instructions, and again no change to the chip.
+
+- **In the test**, a model node sends short and long frames and checks that each is answered. It reads the wire back in every bit, and the test fails if the chip touches any other bit. The chip may be switched on in the middle of a frame, and some frames break off halfway.
+- **On recorded traffic of a real board**, we took out the real node's answers and let the simulated chip answer instead. It answered all 442 frames in the right bit and touched nothing else. It began at most 0.10 of a bit after the real node had, or 0.20 when the traffic was played four times faster, as if at 500 kbit/s. All of it comes from one kind of board.
+- **On CAN FD**, a newer format it can't follow, it raises a flag and stops. It did so on all eight recordings we have, played at half speed.
+
+A second real recording, from a boat's network, has only two samples per bit. That is too coarse for the chip to follow: it answered 5 of 125 frames, all in the right bit, and then stopped. We don't count it.
+
+The weak spot is damage. A real node checks the checksum before it answers, and this program has no room to. It also answers a damaged frame if the damage leaves a legal bit pattern, and then the sender won't repeat it. The host sees the bad checksum, but too late. That is fine for one device on a bench, and a poor idea on a bus that matters.
 
 ### Ethernet, three clocks at a time
 
@@ -310,13 +324,13 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 
 | Check | What it catches | Result |
 |---|---|---|
-| 40 tests with separate device models | Wrong behavior at the pins | All pass |
-| The same 40 on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow. A later part of one test, which checks only the host software, is left out there |
-| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 26 of 26 match |
+| 41 tests with separate device models | Wrong behavior at the pins | All pass |
+| 40 of them on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow. The newest, CAN acknowledge, checks a program and does not run there. A later part of one test, which checks only the host software, is left out there |
+| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 28 of 28 match |
 | 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
-| Planted bugs | Weak tests | 61 of 61 caught, after new tests |
+| Planted bugs | Weak tests | 65 of 65 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.
@@ -371,7 +385,7 @@ Every use needs a host to load the programs, and equipment at other voltages nee
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.
 - DALI needs an outside interface circuit, because its wires carry about 16 volts.
-- CAN needs an outside transceiver. Parrot doesn't acknowledge other nodes' frames or give way when two nodes start together.
+- CAN needs an outside transceiver. Parrot acknowledges other nodes' frames without checking their checksum, not while it sends itself, and doesn't give way when two nodes start together.
 - Programs are lost at power-off, so the host loads them again.
 
 ## Who did what

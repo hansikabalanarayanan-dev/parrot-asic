@@ -1077,6 +1077,66 @@ async def test_can_bus(dut):
         c.note("can", dict(can_rx=rx), dict(id=0x2A5, data=data), nominal_bitrate=khz * 1000)
     wire.cancel()
 
+@cocotb.test(skip=os.environ.get("GATES") == "yes")       # tests a program, not the chip, and the official run has little time left
+async def test_can_acknowledge(dut):
+    """A CAN node alone on its bus needs somebody to acknowledge its frames. The chip does, in the right bit and nowhere else.
+    The node reads the wire back in every bit, as real ones do, and stops the test if anyone disturbs it."""
+    import can_frame
+    c = await boot(dut); c.half = 70; tx, rx = rnd.sample(range(8), 2); node = {"v": 1}; c.drive(rx, 1)
+    async def transceiver():                          # the chip's low level reaches the wire, and its own ear, 150 ns later
+        while True: await ValueChange(dut.uio_in); await ns(150); c.drive(rx, c.bus(tx) & node["v"])
+    wire = cocotb.start_soon(transceiver())
+    def level(v): node["v"] = v; c.drive(rx, c.bus(tx) & v)
+    def frame(ident, data, long, fd=0, ask=0):              # ask = a remote frame: that many bytes wanted, none sent
+        head = f"0{ident >> 18:011b}11{ident & 0x3FFFF:018b}{int(ask > 0)}{fd}0" if long else f"0{ident:011b}{int(ask > 0)}0{fd}"
+        f = head + f"{ask or len(data):04b}" + "".join(f"{b:08b}" for b in data); r = int(f + "0" * 15, 2)
+        for i in range(len(f) + 14, 14, -1):
+            if r >> i & 1: r ^= 0b1100010110011001 << i - 15
+        out = ""
+        for x in f + f"{r:015b}":
+            out += x
+            if out[-5:] in ("00000", "11111"): out += "10"[int(x)]
+        return out
+    async def say(bits, bit, stop=None):
+        """Send one frame with its delimiter, acknowledge bit and end. -> was it acknowledged?"""
+        ack = len(bits) + 1; end = bits + "1" * 10
+        if stop: end = bits[:stop] + "000000" + "1" * 8                       # something is wrong: six low bits tell everybody
+        for i, v in enumerate(end + "111"):
+            level(int(v)); await ns(bit * .8); seen = c.bus(rx); await ns(bit * .2)
+            if i == ack and not stop: heard = not seen
+            else: assert seen == int(v) and c.bus(tx), f"bit {i} of {len(end)} was disturbed"
+        return not stop and heard
+    def pick(): long = rnd.random() < .5; return rnd.choice((0, rnd.randrange(1 << 29))) if long else rnd.choice((0, 0x7EF, rnd.randrange(0x7F0))), [rnd.choice((0, 255, rnd.randrange(256))) for _ in range(rnd.randrange(9))], long
+    for khz, count in ((125, 3), (500, 24)):
+        bit = 1e6 / khz * rnd.choice((.996, 1.004)); per = round(CLK_HZ / (khz * 1000)); prog = P.can_ack(rx, tx)
+        await c.wr(1, 0); await c.load(0, prog, per, 1 << tx, rx, (rx, tx, 1)); await c.load(1, P.can_rx(rx), per, 0, trap=(rx, None, 0))
+        assert not await say(frame(0x123, [1, 2], 0), bit), "acknowledged with the program switched off"
+        for k in range(count // 2):
+            await c.wr(1, 0); first = cocotb.start_soon(say(frame(rnd.randrange(0x7F0), [rnd.randrange(256) for _ in range(8)], 0), bit)); await ns(bit * rnd.uniform(5, 40)); await c.wr(1, 1)
+            assert not await first, "it joined in the middle of a frame"        # and disturbed nothing, or say() would have failed
+        todo = [(0, [], False), (0x1FFFFFFF ^ 0x3F << 22, [255] * 8, True)] + [pick() for _ in range(count)]
+        for ident, data, long in todo:
+            f = frame(ident, data, long)
+            if rnd.random() < .3: await say(f, bit, stop=rnd.randrange(14, len(f)))       # the frame breaks off and is sent again
+            if ident == 0: await say(f, bit, stop=len(f))                                # low where the wire must be high: no frame
+            assert await say(f, bit), f"not acknowledged: {ident:X} {data} at {khz} kbit/s"
+        assert not await say(frame(0x155, [], rnd.random() < .5, ask=4), bit), "remote frames are not supported"
+        # the other engine reads the frame meanwhile
+        ident, data = rnd.randrange(0x7F0), [rnd.randrange(256) for _ in range(6)]; raw = []
+        await c.wr(1, 3); await ns(12 * bit); await say(frame(1, [], 0), bit)            # engine 0 keeps running
+        await c.wr(1, 1); await c.wr(1, 3); await ns(4 * bit); c.mark()
+        async def drain():
+            while True: raw.extend(await c.recv(1))
+        d = cocotb.start_soon(drain()); assert await say(frame(ident, data, 0), bit); await ns(8 * bit); d.cancel(); c.pin(0, 0); c.pin(1, 1); await ns(3000)
+        assert can_frame.decode(raw) == dict(id=ident, data=data, acked=True), raw
+        c.note("can", dict(can_rx=rx), dict(id=ident, data=data, acked=True), nominal_bitrate=khz * 1000)
+        assert (await c.rd(2))[0] == 0, "late, stopped or flagged"
+        # CAN FD would confuse it: it must stop, say so and leave the wire alone
+        for long in (0, 1):
+            await c.wr(1, 0); await c.wr(1, 1); await ns(12 * bit); await say(frame(3, [], 0), bit)
+            assert not await say(frame(0x155, [7] * 8, long, fd=1), bit) and (await c.rd(2))[0] == 0b101
+    wire.cancel()
+
 @cocotb.test()
 async def test_listen_then_talk_can(dut):
     """Traffic on an unknown wire: name it, read it, then join the bus at the speed found."""

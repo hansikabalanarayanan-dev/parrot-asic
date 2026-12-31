@@ -50,7 +50,7 @@ It speaks 13 protocols. Each one is a program, so new ones can be added after th
 | Listener | `src/listener.v` | Records 128 signal changes with exact times, counts edges, filters noise. |
 | Top level | `src/project.v` | Host SPI link, program memory, pin permissions. |
 | Assembler | `tools/parrot_asm.py` | Turns text programs into chip instructions. |
-| Programs | `tools/protocols.py` | UART, SPI (controller and device), I2C (controller and device), PS/2, JTAG, WS2812 LEDs. Added after the layout was finished: SWD, 1-Wire, CAN (send and listen), NEC TV remotes (send and receive), low-speed USB (host side and listening), I2S sound (send), DALI lighting (send and listen). |
+| Programs | `tools/protocols.py` | UART, SPI (controller and device), I2C (controller and device), PS/2, JTAG, WS2812 LEDs. Added after the layout was finished: SWD, 1-Wire, CAN (send, listen and acknowledge), NEC TV remotes (send and receive), low-speed USB (host side and listening), I2S sound (send), DALI lighting (send and listen). |
 | CAN frames | `tools/can_frame.py` | Host side of CAN: bit stuffing, checksum, frame checks. |
 | USB packets | `tools/usb_packet.py` | Host side of USB: checksums and packet checks. |
 | Ethernet frames | `tools/ethernet.py` | Host side of Ethernet: address, padding, check sum. |
@@ -98,6 +98,7 @@ The chip layout was finished first. SWD, 1-Wire, CAN, TV remotes, USB, I2S and D
 | 1-Wire | 29 | Every pulse width, presence, 8-byte serial number with its CRC |
 | CAN send | 11 | Bit stuffing and checksum at 125 and 500 kbit/s, then acknowledges |
 | CAN listen | 8 | Frames from a node whose clock is 0.4% off; a damaged frame is rejected |
+| CAN acknowledge | 63 | A model node, alone on its bus, checks that its frames are answered and that no other bit is touched, with short and long identifiers. 442 frames recorded from a real CAN board: the chip answers in the same bit as the real node ([how](docs/WRITEUP.md#answering-a-lonely-can-node)) |
 | TV remote (NEC) | 42 send, 20 receive | 38 kHz carrier within 1%, every light and dark time, "key held" repeats; 27 button presses recorded from four real remotes |
 | USB, low speed | 41 send, 25 receive | A device model with a clock 1.2% off checks every bit through reset, descriptor, address and data; ACK 3.2 bit times after the device. 77 packets recorded from real devices |
 | I2S sound | 25 send | A model audio converter reads 16-bit stereo at 8,000 and 44,100 samples per second, checks when every wire moves, and a gap in the sound raises "late" |
@@ -113,12 +114,13 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 ## Verification
 | Check | How to run | Result |
 |---|---|---|
-| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 40 of 40 pass |
-| The same 40 tests on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52598032314) | 39 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Five others run in a shorter form, and a later addition to one test (two buses at once, which checks the host software) is left out |
+| Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 41 of 41 pass |
+| 40 of these tests on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52598032314) | 39 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Five others run in a shorter form, and a later addition to one test (two buses at once, which checks the host software) is left out. The newest test (CAN acknowledge) checks a program and does not run there |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
-| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 61 of 61 caught: 22 in the chip, 39 in the programs and host tools |
-| Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 26 of 26 match, 12 protocols |
+| Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 65 of 65 caught: 22 in the chip, 43 in the programs and host tools |
+| Outside decoders (sigrok) read what the chip sends | see the top of `test/sigrok_check.py`; also runs on every push | 28 of 28 match, 12 protocols |
+| CAN acknowledge against recorded traffic of a real board | `python3 test/can_ack_real.py sigrok-dumps` | 442 of 442 in the right bit, no other bit touched, in simulation |
 | 35 protocols it was not designed for | `python3 test/exam/exam.py 100` ([how](docs/EXAM.md)) | 35 of 35, 3,500 messages |
 | 10 Mbit Ethernet frames, read by an independent receiver and by Wireshark | `python3 test/exam/ethernet_check.py 300` | 300 of 300 |
 | Guesser on recordings of real devices | `python3 tools/evaluate_real.py sigrok-dumps exam` after cloning [sigrok-dumps](https://github.com/sigrokproject/sigrok-dumps) | see below |
@@ -144,7 +146,7 @@ Bug planting found gaps in the tests (jump conditions, full buffers, one pin gua
 - Noisy SPI is less reliable at high speed: 97% right above 3 MHz, 99% below (3,000 simulated recordings).
 - 10 Mbit Ethernet is send only and one short frame at a time: the host link is slower than Ethernet and the queue holds four bytes. It uses one wire, so it needs an outside driver, and it does not send the link pulses that keep a real port awake. USB is low speed only, as the host; checksums are calculated on the host computer.
 - DALI needs an outside interface circuit, because its wires carry about 16 volts.
-- CAN needs an outside transceiver chip. Parrot does not acknowledge other nodes' frames or back off when two nodes start together, and at 500 kbit/s the host link must run near its top speed to keep the queue filled.
+- CAN needs an outside transceiver chip. Parrot can acknowledge other nodes' frames, but not while it sends, and without checking the checksum: a damaged frame whose bit pattern is still legal is acknowledged too. It ignores remote frames that ask for data, stops on CAN FD, and does not back off when two nodes start together. Also, at 500 kbit/s the host link must run near its top speed to keep the queue filled.
 - One noise spike in a short SWD recording can hide a clock pulse, so noisy SWD is often called "unknown". Record it again.
 - JTAG needs a clean recording that shows a chip's ID or an instruction. Without one, the guesser usually says "SPI". If TDI and TDO start alike, it can swap them.
 - I2S has close relatives that start the data one clock earlier or carry more than two channels. The guesser does not tell the first kind apart, so its samples would be off by one bit, and it was not taught the second.
