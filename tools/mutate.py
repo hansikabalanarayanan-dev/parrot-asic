@@ -61,6 +61,10 @@ BUGS = [  # file, original text, broken text
     ("tools/guesser.py", "370 < long / len(cur) < 464", "True"),
     ("tools/guesser.py", "h = cur + [idle] * (len(cur) % 2)", "h = cur + [1 - idle] * (len(cur) % 2)"),
     ("tools/guesser.py", "idle = next((v for w, v in pl if w >= 1080), c.start(p))", "idle = c.start(p)"),
+    ("tools/guesser.py", '+ _behind(record, out, first, wires); taken', '; taken'),
+    ("tools/guesser.py", "whole.get(k, 0) >= 2}", "False}"),
+    ("tools/guesser.py", "whole.get(k, 0) >= 2}", "True}"),
+    ("tools/guesser.py", "elif len(bits) % 9 == 0 and len(bits) > 9 and bits[7]:", "elif False:"),
     ("tools/can_frame.py", "r ^= 0x4599", "r ^= 0x4598"),
     ("tools/can_frame.py", "if b == last: return None", "if False: return None"),
 ]

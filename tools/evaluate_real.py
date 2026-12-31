@@ -18,9 +18,11 @@ Rules (committed before the exam half was ever run):
   lifted for JTAG alone. "wires" counts the answers that also put the right name on every wire.
 - I2S was taught later still, from the standard and evaluate.py only. The library has one usable I2S recording, in the exam half.
   It was run once, after the guesser was finished: right.
-- Rules against wrong names (equal pulses, wires that never carry data) came last, from the learning half and a simulated remote in
+- Rules against wrong names (equal pulses, wires that never carry data) came next, from the learning half and a simulated remote in
   test.py. The exam half went from 40 to 44 of 60 "unknown" on untaught buses. It had been studied before, so this is not blind.
 - DALI was taught after that. The library has one DALI recording (learning half): "unknown" before, right now. Part of it was in view.
+- Looking behind a busy bus came last, from three recordings of one USB stick (learning half): 348 to 351 of 369. The exam half
+  went from 93 to 94 of 139, not blind.
 """
 import configparser, hashlib, re, sys, zipfile
 from collections import Counter, defaultdict

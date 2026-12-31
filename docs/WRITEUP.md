@@ -193,7 +193,7 @@ I2S carries sound to small amplifiers. Parrot could already speak it, but the gu
 
 The difference is rhythm. One I2S wire swaps between left and right after every 16, 24 or 32 clocks, and the clock never rests. That swap is so slow that a full recording may show it only once, and once proves nothing. So the host looks again, recording just the clock and one other wire. Without the data there is room for several swaps.
 
-- **In simulation**, one noisy recording is enough 78.1% of the time. When the host may look again, it is right 98.1% of the time.
+- **In simulation**, one noisy recording is enough 78.1% of the time. When the host may look again, it is right 98.5% of the time.
 - **On a real device: 1 of 1, blind.** We wrote this from the standard and our simulator. The sigrok library has a single usable I2S recording, which we ran once, at the end. It named all three wires. That is encouraging, but it is one device.
 - **Nothing else moved.** Every other answer on the library stayed the same.
 
@@ -210,6 +210,20 @@ The hard part is what else looks like this. DSI, an older lighting bus, uses the
 - **Nothing else moved.** Every other answer on the library stayed the same.
 
 In the chip's test, Parrot first overhears a stranger's controller and lamp, and the guesser reads every byte they say, even if the recording begins in the middle of a message.
+
+### A quiet bus behind a busy one
+
+Real boards often carry more than one bus. The sigrok library has three recordings of a USB thermometer stick, with its USB wires, the I2C bus to the sensor inside, and an LED. USB talks so much that it filled the recorder's 128 entries before the sensor said a word. The guesser named the busy bus and never mentioned the other.
+
+Now, once the busy bus has a name, the host uses the chip's wire mask to ignore it and records the silent wires together. Three real details had to be handled:
+
+- **The LED looked like an SPI select.** It switched while the sensor's bus was idle, so "SPI with a select" explained more wires than I2C. Two or more whole I2C messages now settle it: 9 clocks for every byte, every byte acknowledged, no rule broken.
+- **The stick cuts a corner.** After the last byte it reads, it skips the acknowledge clock and stops at once. The guesser had counted that as a broken rule.
+- **Real SPI must not suffer.** A first version of the LED rule turned real SPI devices into I2C, so we threw it out. The final one lost no right answer on the library.
+
+The I2C bus is now found in all three recordings. In two of them the USB bus is named correctly as well; in the third the guesser still takes it for SPI. The learning half went from 348 to **351 of 369 right, with no wrong names left on buses it knows**, and the exam half from 93 to 94 of 139. The rules came from the learning half, but the exam half had been studied before, so this is not a blind result.
+
+In the chip's test, a recorded mouse drowns out a model of that thermometer. The guesser asks for a second recording without the mouse's wires, names both buses and reads the temperature bytes.
 
 ### When it can't name a signal, it copies it
 
@@ -236,7 +250,7 @@ So we gave it a harder exam. The [sigrok project](https://sigrok.org) keeps a pu
 
 The library was split in two by device. The guesser could be improved with one half only. The rules and the finished guesser were [published](https://github.com/hansikabalanarayanan-dev/parrot-asic/commit/2a08efb) before the other half was run, once.
 
-![Exam results on real devices. Old guesser: 63 right, 56 unknown, 20 wrong. New guesser: 87, 37, 15. After fixing bugs: 93, 35, 11. Learning half: 348, 18, 3](img/real-devices.png)
+![Exam results on real devices. Old guesser: 63 right, 56 unknown, 20 wrong. New guesser: 87, 37, 15. After fixing bugs: 94, 35, 10. Learning half: 351, 18, 0](img/real-devices.png)
 
 *Recordings of buses the guesser has been taught. The third row came after we studied the exam's mistakes, so it is no longer a blind result.*
 
@@ -280,7 +294,7 @@ This tests the recorder's idea and the guesser on real wires, with two remotes a
 
 *1,000 simulated recordings per signal type, using a random seed kept out of tuning, with 4% timing jitter, noise spikes and the chip's noise filter on. Black marks show 95% confidence intervals.*
 
-I2S scores lowest because each test here gets a single recording. With a second look it reaches 98.1%.
+I2S scores lowest because each test here gets a single recording. With a second look it reaches 98.5%.
 
 The two debug ports are the other weak spots. One noise spike in a short recording can hide a clock pulse. For SWD the guesser then usually says "unknown"; for JTAG it may mix up the two data wires or say SPI. Without the spikes, JTAG scores 95.6%. Recording again is the fix.
 
@@ -297,12 +311,12 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 | Check | What it catches | Result |
 |---|---|---|
 | 40 tests with separate device models | Wrong behavior at the pins | All pass |
-| The same 40 on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow |
+| The same 40 on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow. A later part of one test, which checks only the host software, is left out there |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 26 of 26 match |
 | 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
-| Planted bugs | Weak tests | 57 of 57 caught, after new tests |
+| Planted bugs | Weak tests | 61 of 61 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.

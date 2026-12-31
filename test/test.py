@@ -8,6 +8,7 @@ from cocotb.triggers import ClockCycles, Event, FallingEdge, First, RisingEdge, 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import copycat, ethernet
 import protocols as P
+from evaluate import spi
 from guesser import Capture, guess, investigate
 from parrot_asm import assemble
 
@@ -188,6 +189,13 @@ async def i2c_talk(c, sda, scl, data, q):
         for v in [b >> i & 1 for i in range(7, -1, -1)] + [0]:
             od(sda, v); await ns(q); od(scl, 1); await ns(2 * q); od(scl, 0); await ns(q)
     od(sda, 0); await ns(q); od(scl, 1); await ns(q); od(sda, 1); await ns(4 * q)
+async def thermometer(c, sda, scl, q=1500):
+    """Reading a cheap I2C thermometer, as a real USB stick does it: its controller skips the last acknowledge clock and stops at once."""
+    od = lambda p, v: c.drive(p, None if v else 0); data = [0x9F, rnd.randrange(20, 30), rnd.choice((0, 128))]
+    od(sda, 0); await ns(q); od(scl, 0); await ns(q)
+    for v in [v for b in data for v in [b >> i & 1 for i in range(7, -1, -1)] + [0]][:-1]:
+        od(sda, v); await ns(q); od(scl, 1); await ns(2 * q); od(scl, 0); await ns(q)
+    od(sda, 0); await ns(q); od(scl, 1); await ns(q); od(sda, 1); await ns(4 * q); return data
 async def i2c_ctl(c, e, pairs, again=0):
     async def tx():
         await c.send(e, len(pairs) - 1)
@@ -572,19 +580,43 @@ def lookalike(kind):
         caps.append(Capture(1 << a | 1 << b, log, CLK_HZ))
     return caps
 
+async def quiet_neighbour(dut, mouse):
+    """A quiet neighbour: a thermometer on two other wires, and an LED that is on while it talks. The mouse fills the recorder first, so the
+    guesser has to ask again without the mouse's wires, and must not take the LED for an SPI select."""
+    c = await boot(dut); dp, dm, sda, scl, led = pins = rnd.sample(range(8), 5); have, asked = {}, []
+    for p in pins: c.drive(p, p != dp)
+    await ns(500)
+    async def both():
+        await mouse(c, dp, dm); c.drive(dp, 0); c.drive(dm, 1); await ns(2000); c.drive(led, 0); await ns(2000); said.append(await thermometer(c, sda, scl)); await ns(2000); c.drive(led, 1); await ns(2000)
+    class Ask(Exception): pass
+    def record(mask, slow):
+        if (mask, slow) not in have: raise Ask(mask, slow)
+        return [Capture(*x) for x in have[mask, slow]]
+    while True:
+        try: g = investigate(record); break
+        except Ask as a:
+            mask, slow = a.args; assert slow == 1; asked.append(mask); said = []; r = [await c.listen(both, wires=mask) for _ in range(2)]; have[mask, slow] = [(x.level0, x.log, CLK_HZ) for x in r]
+    dut._log.info(f"a mouse and something else -> {g} after recordings {asked}")
+    assert not any(e for x in have[255, 1] for q, e in Capture(*x).edges.items() if q in (sda, scl)), "the thermometer was meant to be drowned out"
+    assert asked == [255, 255 & ~(1 << dp | 1 << dm)] and [x["protocol"] for x in g] == ["usb", "i2c"] and g[0]["pins"] == dict(dp=dp, dm=dm) and g[1]["pins"] == dict(sda=sda, scl=scl), g
+    assert g[1]["data"] in said and g[1]["address"] == 0x4F, (g[1], said)
+
 @cocotb.test()
 async def test_identify_usb_and_remote(dut):
-    """Two lookalikes must not be given a wrong name. Then the chip records a real mouse and a real TV remote on unknown wires; the guesser names protocol and wires and reads them.
+    """Lookalikes must not be given a wrong name. Then the chip records a real mouse, a mouse beside a quieter bus, and a real TV remote on unknown wires; the guesser names protocol and wires and reads them.
     The remote is played ten times faster, which is the same as running the chip ten times slower, as the host would."""
+    for k in (36, 461, 552):                                 # noisy SPI that keeps many of I2C's rules by chance, but never sends one whole message
+        g = guess(spi(random.Random(k), .04)[0].capture(.05, 4))[0]; assert g["protocol"] == "spi", f"noisy SPI {k} was called {g}"
     for kind in ("remote A", "remote B", "card reader"):
         g = guess(*lookalike(kind)); assert {x["protocol"] for x in g} <= {"unknown", "pwm"}, f"{kind} was called {g}"
     here = Path(__file__).resolve().parent; dp, dm, ir = rnd.sample(range(8), 3)
     f = json.loads((here / "real_usb.json").read_text())[1]; c = await boot(dut); c.drive(dp, 0); c.drive(dm, 1); await ns(500)
-    async def mouse():
+    async def mouse(c, dp, dm):
         for t, p, m in f["wave"][:140]: await ns(max(t, .1)); c.drive(dp, p); c.drive(dm, m)
-    g = guess(await c.listen(mouse)); dut._log.info(f"unknown wires -> {g}")
+    g = guess(await c.listen(lambda: mouse(c, dp, dm))); dut._log.info(f"unknown wires -> {g}")
     assert [x["protocol"] for x in g] == ["usb"] and g[0]["pins"] == dict(dp=dp, dm=dm) and g[0]["data"][0][0] == "IN"
     assert abs(g[0]["period"] - CLK_HZ / 1.5e6) < 1
+    if os.environ.get("GATES") != "yes": await quiet_neighbour(dut, mouse)      # tests the host's software, and the official run has little time left
     f = json.loads((here / "real_remotes.json").read_text())[1]; c = await boot(dut); c.drive(ir, 1); await ns(500)
     async def remote():
         v = 1
