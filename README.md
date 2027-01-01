@@ -36,7 +36,7 @@ It speaks 13 protocols. Each one is a program, so new ones can be added after th
 | The 35-protocol exam | [docs/EXAM.md](docs/EXAM.md) |
 | The tests | [test/test.py](test/test.py), then `cd test && make` |
 | The 71-second film, no sound | [demo/film/parrot-film.mp4](demo/film/parrot-film.mp4) |
-| **Run the real chip in a browser**: it hears a recording, or your own remote through an Arduino, and answers | [demo/index.html](demo/index.html): download it and open it |
+| **Run the real chip in a browser**: it hears a recording, or your own remote through an Arduino, and answers. Pick "Clock chip" to see the whole idea: it finds the I2C bus, then asks a model clock for the time | [demo/index.html](demo/index.html): download it and open it |
 | Try the listening half on an Arduino | [arduino/README.md](arduino/README.md) |
 | Known limits | [below](#known-limits) |
 | Who did what, and AI use | [below](#who-did-what-and-ai-use) |
