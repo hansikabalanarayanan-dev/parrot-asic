@@ -115,7 +115,7 @@ The CAN listener shows what traps are for: every edge jumps to one `sync half` i
 | Check | How to run | Result |
 |---|---|---|
 | Tests with independent device models | `cd test && make` (`SEED=7` for other data) | 41 of 41 pass |
-| 40 of these tests on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52598032314) | 39 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Five others run in a shorter form, and a later addition to one test (two buses at once, which checks the host software) is left out. The newest test (CAN acknowledge) checks a program and does not run there |
+| 40 of these tests on the chip's final gates | GitHub `gds` action, [`gl_test` job, December 29, 2026](https://github.com/hansikabalanarayanan-dev/parrot-asic/actions/runs/52598032314) | 39 pass, 1 skipped because it is too slow to simulate there (the infrared copy). Five others ran in a shorter form; since December 31 it is nine, because a run on a slow machine hit GitHub's six-hour limit. A later addition to one test (two buses at once, which checks the host software) is left out. The newest test (CAN acknowledge) checks a program and does not run there |
 | Official layout and precheck | GitHub `gds` action | pass, no setup or hold violations at 60 MHz |
 | Proofs for every possible program | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` (or plain `sby -f engine.sby` if SymbiYosys is installed) | pass |
 | Planted bugs | `python3 tools/mutate.py` (needs the proof tools above) | 65 of 65 caught: 22 in the chip, 43 in the programs and host tools |

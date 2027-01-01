@@ -325,7 +325,7 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 | Check | What it catches | Result |
 |---|---|---|
 | 41 tests with separate device models | Wrong behavior at the pins | All pass |
-| 40 of them on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow. The newest, CAN acknowledge, checks a program and does not run there. A later part of one test, which checks only the host software, is left out there |
+| 40 of them on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow. The newest, CAN acknowledge, checks a program and does not run there. A later part of one test, which checks only the host software, is left out there. Nine tests now run in a shorter form on gates, because GitHub stops a run after six hours |
 | sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 28 of 28 match |
 | 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
@@ -407,4 +407,4 @@ One AI wrote both the design and its tests, which is exactly the situation where
 | 35 surprise protocols | `pip install wasmtime numpy`, then `python3 test/exam/exam.py 20` |
 | Guesser, real devices | `git clone https://github.com/sigrokproject/sigrok-dumps`, then `python3 tools/evaluate_real.py sigrok-dumps exam` |
 
-The tests need Icarus Verilog and `test/requirements.txt`. The sigrok check is explained in `test/sigrok_check.py`, the FPGA in `fpga/README.md`, registers and instructions in `docs/info.md`, and adding a protocol in `docs/add-a-protocol.md`.
+The tests need Icarus Verilog 12 (version 13 refuses to compile `src/project.v`, which uses one wire a few lines before declaring it) and `test/requirements.txt`. The sigrok check is explained in `test/sigrok_check.py`, the FPGA in `fpga/README.md`, registers and instructions in `docs/info.md`, and adding a protocol in `docs/add-a-protocol.md`.

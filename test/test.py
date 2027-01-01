@@ -14,6 +14,7 @@ from parrot_asm import assemble
 
 CLK_NS, CLK_HZ = 16.666, 60_000_000
 BUS_LOG = os.environ.get("BUS_LOG")
+GATES = os.environ.get("GATES") == "yes"     # the official run on the final gates: GitHub stops it after six hours, and some of its machines are half as fast as others
 SEED = int(os.environ.get("SEED", "1")); rnd = random.Random(SEED)
 ns = lambda t: Timer(max(1, round(t * 1000)), unit="ps")
 now = lambda: cocotb.utils.get_sim_time("ns")
@@ -227,8 +228,8 @@ async def test_uart_tx(dut):
     c = await boot(dut)
     for baud in (9600, 115200, 1_000_000):
         await c.wr(1, 0); await c.load(0, P.uart_tx(3), round(CLK_HZ / baud), 1 << 3)
-        await c.wr(1, 1); c.mark(); data = [0x55, 0, 255, rnd.randrange(256), rnd.randrange(256)]
-        g = cocotb.start_soon(uart_get(c, 3, 5, 1e9 / baud)); await c.send(0, *data)
+        await c.wr(1, 1); c.mark(); data = [0x55, 0, 255, rnd.randrange(256), rnd.randrange(256)][:2 if GATES and baud == 9600 else 5]
+        g = cocotb.start_soon(uart_get(c, 3, len(data), 1e9 / baud)); await c.send(0, *data)
         assert await g == data; assert (await c.rd(2))[0] == 0, "late or halted"
         await ns(1e9 / baud); c.note("uart", dict(tx=3), data, baudrate=baud)
 
@@ -338,7 +339,7 @@ async def eth_send(c, pin, f, middle, pad):
 async def test_ethernet_frame(dut):
     """10 Mbit Ethernet: short broadcast frames. The receiver knows only the standard: preamble, Manchester code, check sum."""
     c = await boot(dut)
-    for n in (7,) if os.environ.get("GATES") == "yes" else (7, 1, 4):
+    for n in (7,) if GATES else (7, 1, 4):
         pin = rnd.randrange(8); src = [2] + [rnd.randrange(256) for _ in range(5)]; f, middle, pad = ethernet.frame(src, 0x88B5, [rnd.randrange(256) for _ in range(n)])
         await c.wr(1, 0); await c.load(0, P.eth_tx(pin, middle, pad), 3, 1 << pin); log = await eth_send(c, pin, f, middle, pad)
         got, error = ethernet.receive(log); assert got == f and len(got) == 64 and zlib.crc32(got) == 0x2144DF1C, got.hex()      # what a right frame always gives
@@ -411,15 +412,15 @@ async def dali_overheard(c, half, fast):
 async def test_dali_lights(dut):
     """DALI, the lighting bus in buildings. First the guesser must recognise somebody else's lamps. Then a model lamp with
     its own clock checks every pulse, dims, and answers questions; another address must get silence. One command lasts 16 ms, so only the first exchange runs at the real speed and the rest
-    40 times faster (on gates, all of it)."""
-    await dali_overheard(await boot(dut), 1e9 / 2400 / 40, 40)
-    for fast in (40,) if "yes" in (os.environ.get("GATES"), os.environ.get("FAST")) else (1, 40): await dali_talk(await boot(dut), dut, 1e9 / 2400 / fast, fast == 1)
+    40 times faster (on gates, all of it, 80 times faster)."""
+    quick = 80 if GATES else 40; await dali_overheard(await boot(dut), 1e9 / 2400 / quick, quick)
+    for fast in (quick,) if GATES or os.environ.get("FAST") == "yes" else (1, quick): await dali_talk(await boot(dut), dut, 1e9 / 2400 / fast, fast == 1)
 
 @cocotb.test()
 async def test_tv_remote(dut):
     """NEC infrared: one engine flashes an LED at 38 kHz, a model of a receiver module strips the carrier, the other engine decodes.
-    The gate-level run plays it ten times faster, because a real code lasts 68 ms."""
-    c = await boot(dut); led, rx = rnd.sample(range(8), 2); fast = 10 if "yes" in (os.environ.get("GATES"), os.environ.get("FAST")) else 1; u = 562.5e3 / fast
+    The gate-level run plays it 15 times faster, because a real code lasts 68 ms."""
+    c = await boot(dut); led, rx = rnd.sample(range(8), 2); fast = 15 if GATES else 10 if os.environ.get("FAST") == "yes" else 1; u = 562.5e3 / fast
     c.drive(rx, 1); tick = round(789 / fast)
     await c.load(0, P.nec_tx(led), tick, 1 << led, led); await c.load(1, P.nec_rx(rx), 50625 // fast, 0, rx); await c.wr(1, 3); await ns(2000)
     ups, light, marks = [], False, []
@@ -456,7 +457,7 @@ async def test_real_tv_remotes(dut):
     sigrok's own reading is the expected answer. It gives up after two bytes of the ceiling light's longer addresses,
     so there the code's built-in check (last byte = opposite of the third) covers the rest."""
     files = json.loads((Path(__file__).resolve().parent / "real_remotes.json").read_text())
-    for f in files[1:2] if os.environ.get("GATES") == "yes" else files:        # gates are slow to simulate: one remote is enough
+    for f in files[1:2] if GATES else files:        # gates are slow to simulate: one remote is enough
         c = await boot(dut); rx = rnd.randrange(8); c.drive(rx, 1); got = []; v = 1
         await c.load(0, P.nec_rx(rx), 506, 0, rx); await c.wr(1, 1); await ns(1000)
         async def host():
@@ -604,7 +605,7 @@ async def quiet_neighbour(dut, mouse):
 @cocotb.test()
 async def test_identify_usb_and_remote(dut):
     """Lookalikes must not be given a wrong name. Then the chip records a real mouse, a mouse beside a quieter bus, and a real TV remote on unknown wires; the guesser names protocol and wires and reads them.
-    The remote is played ten times faster, which is the same as running the chip ten times slower, as the host would."""
+    The remote is played ten times faster (on gates 30), which is the same as running the chip that much slower, as the host would."""
     for k in (36, 461, 552):                                 # noisy SPI that keeps many of I2C's rules by chance, but never sends one whole message
         g = guess(spi(random.Random(k), .04)[0].capture(.05, 4))[0]; assert g["protocol"] == "spi", f"noisy SPI {k} was called {g}"
     for kind in ("remote A", "remote B", "card reader"):
@@ -616,12 +617,13 @@ async def test_identify_usb_and_remote(dut):
     g = guess(await c.listen(lambda: mouse(c, dp, dm))); dut._log.info(f"unknown wires -> {g}")
     assert [x["protocol"] for x in g] == ["usb"] and g[0]["pins"] == dict(dp=dp, dm=dm) and g[0]["data"][0][0] == "IN"
     assert abs(g[0]["period"] - CLK_HZ / 1.5e6) < 1
-    if os.environ.get("GATES") != "yes": await quiet_neighbour(dut, mouse)      # tests the host's software, and the official run has little time left
+    if not GATES: await quiet_neighbour(dut, mouse)      # tests the host's software, and the official run has little time left
     f = json.loads((here / "real_remotes.json").read_text())[1]; c = await boot(dut); c.drive(ir, 1); await ns(500)
+    fast = 30 if GATES else 10
     async def remote():
         v = 1
-        for t in f["us"][:80]: v = 1 - v; c.drive(ir, v); await ns(t * 100)
-    r = await c.listen(remote); g = guess(Capture(r.level0, r.log, CLK_HZ // 10)); dut._log.info(f"unknown wire -> {g}")
+        for t in f["us"][:80]: v = 1 - v; c.drive(ir, v); await ns(t * 1000 / fast)
+    r = await c.listen(remote); g = guess(Capture(r.level0, r.log, CLK_HZ // fast)); dut._log.info(f"unknown wire -> {g}")
     assert [x["protocol"] for x in g] == ["nec"] and g[0]["pins"] == dict(ir=ir) and g[0]["data"][0][:len(f["sigrok"][0])] == f["sigrok"][0]
 
 async def play_back(c, dut, rec, w):
@@ -657,7 +659,7 @@ async def test_copycat(dut):
     each kind with no pulse under 1 us and at most a quarter under 15 us, which the host link can keep up with; a radio clock is left out
     only because it takes minutes to simulate). The chip hears each one and repeats it."""
     files = json.loads(Path(os.environ.get("COPY_FILE") or Path(__file__).resolve().parent / "real_unknown.json").read_text())
-    if os.environ.get("GATES") == "yes": files = [{**files[0], "us": files[0]["us"][:40]}]      # the official run may take six hours at most
+    if GATES: files = [{**files[0], "us": files[0]["us"][:40]}]      # the official run may take six hours at most
     if os.environ.get("FAST") == "yes": files = files[:3]
     good = 0
     for f in files:
@@ -667,7 +669,7 @@ async def test_copycat(dut):
             assert g[0]["protocol"] == "unknown"; assert worst <= tick + 40 and not late, f["file"]
     dut._log.info(f"COPY total {good} of {len(files)}")
 
-@cocotb.test(skip=os.environ.get("GATES") == "yes")       # 40 minutes on gates, too long for the official run
+@cocotb.test(skip=GATES)       # 40 minutes on gates, too long for the official run
 async def test_copycat_infrared(dut):
     """A remote is copied without decoding it: its recorded flashes go out through an infrared LED with the 38 kHz carrier put back,
     and a model of a receiver module, then the chip's own NEC program, must read the same button."""
@@ -697,7 +699,7 @@ async def test_real_usb_traffic(dut):
         name, v = U.parse(b) or ("BAD", b)
         if name in ("IN", "OUT", "SETUP"): return f"{name} ADDR {v[0]} EP {v[1]}"
         return f"{name} [ {''.join(f'{x:02X} ' for x in v)}]" if name.startswith("DATA") or name == "BAD" else name
-    for f in files:
+    for f in files[::2] if GATES else files:                   # the second is the same mouse as the first
         dp, dm = rnd.sample(range(8), 2); c = await boot(dut); c.half = 68; c.drive(dp, 0); c.drive(dm, 1); got, last = [], [0]
         await c.load(1, P.usb_rx(dp, dm), round(CLK_HZ / 1.5e6), 0, dm, trap=(dp, None, 0)); await c.wr(1, 2); await ns(1000)
         async def host():
@@ -730,7 +732,7 @@ async def test_late_flag(dut):
 
 @cocotb.test()
 async def test_listen_then_talk_uart(dut):
-    for baud in (9600, 115200, 250_000 + rnd.randrange(200_000)):
+    for baud in (9600, 115200, 250_000 + rnd.randrange(200_000))[GATES:]:        # on gates 9600 takes half an hour; test_uart_tx has it there
         c = await boot(dut); p = rnd.randrange(8); q = (p + 3) % 8; bit = 1e9 / baud; c.drive(p, 1); await ns(500)
         g = guess(await c.listen(lambda: uart_send(c, p, b"Hello", bit)))[0]; assert bytes(g["data"]) == b"Hello"
         dut._log.info(f"unknown wire -> {g}")
@@ -1077,7 +1079,7 @@ async def test_can_bus(dut):
         c.note("can", dict(can_rx=rx), dict(id=0x2A5, data=data), nominal_bitrate=khz * 1000)
     wire.cancel()
 
-@cocotb.test(skip=os.environ.get("GATES") == "yes")       # tests a program, not the chip, and the official run has little time left
+@cocotb.test(skip=GATES)       # tests a program, not the chip, and the official run has little time left
 async def test_can_acknowledge(dut):
     """A CAN node alone on its bus needs somebody to acknowledge its frames. The chip does, in the right bit and nowhere else.
     The node reads the wire back in every bit, as real ones do, and stops the test if anyone disturbs it."""

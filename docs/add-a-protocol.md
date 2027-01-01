@@ -2,7 +2,7 @@
 
 Parrot's chip was finished before most of its protocols were written. This page shows how one was added, step by step, using a real example: **I2S**, the three wires that carry digital sound to small amplifiers and audio converters. Copy the steps for your own.
 
-You need Python, Icarus Verilog and `pip install -r test/requirements.txt`. No chip or FPGA is needed.
+You need Python, Icarus Verilog 12 (not 13) and `pip install -r test/requirements.txt`. No chip or FPGA is needed.
 
 ## 1. Write down what the wires do
 
