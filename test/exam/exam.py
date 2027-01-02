@@ -7,6 +7,7 @@ from functools import reduce
 from chip import Chip, sigrok
 import programs as G
 from protocols import replay, replay_ir
+import timing
 import copycat
 E = {}
 def protocol(f): E[f.__name__] = f; return f
@@ -220,6 +221,16 @@ def maple_bus(r):
     s += [1 | 2, 3, 1, 0, 1, 0, 1, 3]
     return dict(prog=G.port([0, 1], 3), clock=60e6, tick=4e-6, data=s, hz=5e6, dec="maple_bus:sdcka=0:sdckb=1", ann="maple_bus", want=lambda g: [x.split(": ")[-1] for x in g if ": " in x and not x.startswith("Bit")] == [f"{x:02X}" for x in d] and not any("rror" in x for x in g))
 
+known = {}
+def shortest(prog):
+    """The shortest tick this program can never miss, in clocks of the chip (tools/timing.py)."""
+    k = tuple(prog)
+    if k not in known:
+        given = None
+        if k == tuple(replay_ir(0)): ends = {prog.labels["low"], prog.labels["end"]}; given = lambda pc, taken, n: taken or pc not in ends or n <= 7     # no empty stretch
+        known[k] = timing.least(timing.walk(prog, None, given))
+    return known[k]
+
 def run(chip, name, seed, spoil=False):
     q = E[name](random.Random(f"{name} {seed}")); clock = q["clock"]
     if "copy" in q:                                                                             # the copycat program: the host lists the moments
@@ -229,6 +240,7 @@ def run(chip, name, seed, spoil=False):
     else: tick, data = T(q["tick"], clock), q["data"]; real = q["tick"] * 60e6; after = 40 * tick
     if spoil and "copy" not in q:                                                                # turn over one used bit somewhere: the exam must notice
         z = random.Random(seed); data = list(data); m = 0; [m := m | x for x in data]; i = z.randrange(1, len(data)); data[i] ^= z.choice([1 << k for k in range(8) if m >> k & 1])
+    assert shortest(q["prog"]) <= (tick * 60e6 / clock if "copy" in q else int(q["tick"] * 60e6 + 1e-6)), "this program cannot keep its ticks"    # proven, not tried
     assert tick >= 6 and real <= 65535, f"{name}: the real chip cannot tick this slowly or fast"
     try: log, end, late = chip.play(q["prog"], tick, 255, data, int(after + q.get("after", 0) * clock), q.get("every", 0))
     except RuntimeError as e: return False, False, [str(e)], q["want"]
