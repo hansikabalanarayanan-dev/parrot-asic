@@ -16,7 +16,7 @@ Parrot starts one step earlier. Connect it to unknown wires and it records them 
 - **It has been examined on 508 recordings from real devices**, made by other people. On the half it had never seen, it named 63% correctly, up from 45% before it studied the other half.
 - **It passed an exam it wasn't built for.** 35 more protocols, chosen by a published rule, with new programs and no change to the chip. This is sending only, in simulation.
 - **Software we didn't write agrees with it.** The sigrok project's decoders read all 28 of the signals we gave them exactly as sent, in 12 protocols.
-- **All 41 tests pass.** 39 of them also passed on the chip's final gates. One is too slow to simulate there, and the newest checks a program only. Formal proofs cover every possible program.
+- **All 42 tests pass.** 39 of them also passed on the chip's final gates. One is too slow to simulate there, and the two newest check programs only. Formal proofs cover every possible program.
 - **If it can't name a signal, it can copy it.** In simulation it repeated 55 of 78 real signals it had never been taught, and flagged the other 23 as too fast.
 - **The listening half works on real wires.** An Elegoo Uno recorded a real remote, and the guesser read all five buttons. A second remote fooled it, and it has since learned that one. The chip design itself has not run on hardware yet; an FPGA version is built and passes in simulation.
 
@@ -116,7 +116,7 @@ Two CAN nodes never have exactly the same clock. Here the trap is set to fire on
 | WS2812 LEDs | 9 | Pulse widths within 40 ns |
 | **SWD** | 24 | Reads an ARM debug port's ID at 1 and 3.75 MHz |
 | **1-Wire** | 29 | Finds a device and reads its serial number, checksum included |
-| **CAN** | 11 send, 8 receive, 63 acknowledge | 125 and 500 kbit/s, damaged frames rejected, a lone node answered in the right bit |
+| **CAN** | 11 send, 8 receive, 63 acknowledge, 35 share | 125 and 500 kbit/s, damaged frames rejected, a lone node answered in the right bit, and giving way to other senders at up to 1 Mbit/s |
 | **TV remote (NEC)** | 42 send, 20 receive | 38 kHz light, "key held" repeats, 27 button presses from four real remotes |
 | **USB, low speed** | 41 send, 25 receive | Reads a device's descriptor and gives it an address; 77 real packets from a mouse and a device being set up |
 | **I2S sound** | 25 send | 16-bit stereo at 8,000 and 44,100 samples per second; a gap in the sound raises the "late" flag |
@@ -157,6 +157,17 @@ This write-up used to list that as something Parrot can't do. The host is too fa
 A second real recording, from a boat's network, has only two samples per bit. That is too coarse for the chip to follow: it answered 5 of 125 frames, all in the right bit, and then stopped. We don't count it.
 
 The weak spot is damage. A real node checks the checksum before it answers, and this program has no room to. It also answers a damaged frame if the damage leaves a legal bit pattern, and then the sender won't repeat it. The host sees the bad checksum, but too late. That is fine for one device on a bench, and a poor idea on a bus that matters.
+
+### Sharing a CAN bus
+
+CAN has a neat answer to two nodes talking at once. Every frame begins with its identifier, and a 0 on the wire beats a 1. A node that says 1 but reads 0 knows that a more important frame is on its way. It lets go at once, and the other frame arrives unharmed.
+
+Parrot's first CAN sender never looked. It talked over everybody, and this write-up listed that as a limit. A new program of 35 instructions does it properly. It waits for 11 quiet bits, sends, and reads the wire back in every bit. If it loses, it lets go and tells the host, which sends the frame again at the next gap. At the end it reports whether anyone acknowledged.
+
+- **In the test**, two model nodes and the chip all want the wire, with short and long identifiers that differ only near the end. The test works out beforehand which frame must go first each time. All 42 frames came in exactly that order, at 125, 500 and 1,000 kbit/s, and the chip gave way 15 times. The models stop the test if anyone disturbs a frame.
+- **When something is wrong**, it lets go too: if the host falls silent in the middle of a frame, or if the wire doesn't follow. It never holds the bus low.
+
+It can't acknowledge other frames while it does this, so the bus needs at least two other nodes. It sends no error frames, which a full CAN controller would. All of this is in simulation, with our own models.
 
 ### Ethernet, three clocks at a time
 
@@ -324,14 +335,14 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 
 | Check | What it catches | Result |
 |---|---|---|
-| 41 tests with separate device models | Wrong behavior at the pins | All pass |
-| 40 of them on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow. The newest, CAN acknowledge, checks a program and does not run there. A later part of one test, which checks only the host software, is left out there. Nine tests now run in a shorter form on gates, because GitHub stops a run after six hours |
-| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 28 of 28 match |
+| 42 tests with separate device models | Wrong behavior at the pins | All pass |
+| 40 of them on the final gates | Errors added by synthesis and layout | 39 pass, 1 skipped as too slow. The two newest, both about CAN, check programs and do not run there. A later part of one test, which checks only the host software, is left out there. Nine tests now run in a shorter form on gates, because GitHub stops a run after six hours |
+| sigrok's decoders reading Parrot's output | Mistakes shared by the chip and its tests | 30 of 30 match |
 | 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
 | Timing proof of every program | A rare path that is one clock too slow | All keep every tick at full speed |
-| Planted bugs | Weak tests | 65 of 65 caught, after new tests |
+| Planted bugs | Weak tests | 71 of 71 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
 **The tests don't trust the chip.** The outside devices measure the timing themselves and share no code with the chip's programs. In the "listen, then talk" tests, wires and data are random, and the test must identify the bus from the recording before it may load a program.
@@ -354,12 +365,13 @@ A test can only show that the timing was right on the paths it happened to take.
 | SPI and JTAG, 5 MHz | 4 | 6 |
 | CAN send, 1 Mbit/s | 6 | 60 |
 | CAN acknowledge, 500 kbit/s | 20 | 120 |
+| CAN on a shared bus, 1 Mbit/s | 7 | 12 |
 | USB send, 1.5 Mbit/s | 12 | 40 |
 | WS2812 lights | 2 | 24 |
 
 The other programs, including those for the 35 surprise protocols, keep up as well. `python3 tools/timing.py` prints the main list.
 
-**Is the count right?** The tool is our own code, so we raced it against the real Verilog with random data and wires. At the predicted limit, no program ever missed a tick. One clock below it, all 19 programs that have such a limit did. The prediction is exact, not just safe.
+**Is the count right?** The tool is our own code, so we raced it against the real Verilog with random data and wires. At the predicted limit, no program ever missed a tick. One clock below it, all 20 programs that have such a limit did. The prediction is exact, not just safe. (The new CAN sender gives up on a wire that doesn't repeat its bits, so for that one the wire answers as a bus would.)
 
 The proof has conditions. The host must have the next byte ready, or the "late" flag goes up. Programs whose clock comes from the other side, such as an SPI target, have no ticks to keep. There the tool only reports how quickly they are ready for the next edge. It also counts whole clocks: whether the finished circuit can run at 60 MHz is for the official layout tools, which say it can.
 
@@ -409,7 +421,7 @@ Every use needs a host to load the programs, and equipment at other voltages nee
 - Listening can't tell which SPI data wire is MOSI and which is MISO. The user picks.
 - A recording holds 128 changes, about three bytes of I2C or SPI.
 - DALI needs an outside interface circuit, because its wires carry about 16 volts.
-- CAN needs an outside transceiver. Parrot acknowledges other nodes' frames without checking their checksum, not while it sends itself, and doesn't give way when two nodes start together.
+- CAN needs an outside transceiver. Parrot acknowledges other nodes' frames without checking their checksum, and not while it sends itself. On a shared bus it gives way to other senders, but it sends no error frames.
 - Programs are lost at power-off, so the host loads them again.
 
 ## Who did what

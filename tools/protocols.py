@@ -472,6 +472,51 @@ def can_ack(rx, tx):
         jmp y-- count
         jmp rest""", rx=rx, tx=tx)
 
+def can_share(rx, tx):
+    """CAN sender for a bus with other senders on it. tick = 1/5 bit, jpin = rx. It waits for 11 quiet bits, as the standard asks,
+    then sends and reads the wire back in every bit. If it says 1 and reads 0, another node has a more important frame: the chip
+    lets go at once, raises its flag and halts, and the other frame is not harmed. Stop the engine, start it and send again.
+    Queue the bytes of can_frame.share(). After a frame it returns one byte: bit 0 is the acknowledge bit, 0 = somebody has it.
+    An empty queue in the middle of a frame, or a wire that stays high, also ends in flag and halt. The wire is never left low.
+
+    x = bits left in this byte, y = bytes left. The bits end with the one before the acknowledge bit."""
+    return assemble("""
+        set tx 1
+   top: pull
+        mov y tx
+        pull                ; stays in the register until the wire is free
+  busy: wait rx 1 sync
+        ldi x 53
+  free: @ jmp !pin busy     ; quiet for 54 fifths of a bit ...
+        jmp x-- free
+        jmp txe busy        ; no bits to send yet
+        mov x tx
+        pull
+   bit: @ out tx msb        ; ... and the 55th begins the frame
+        @ nop
+        @ nop
+        @ in tx msb         ; 3/5 of the bit: what do we say, and what does the wire say?
+        jmp rx0 one
+        jmp pin lost
+        jmp same
+   one: jmp !pin lost
+  same: @ nop
+        jmp x-- bit
+        jmp y-- more
+        @ set tx 1          ; the acknowledge bit belongs to the others
+        @ nop
+        @ nop
+        @ in rx msb
+        push
+        jmp top
+  more: jmp txe lost
+        pull
+        ldi x 7
+        jmp bit
+  lost: set tx 1
+        flag
+        halt""", rx=rx, tx=tx)
+
 def dali_tx(tx):
     """DALI, the two-wire bus for lights in buildings, sending side. tick = half a bit (416.7 us). Queue the number of bytes
     minus one, then the bytes through usb_packet.flip(). Manchester code: a 1 is low then high, a 0 is high then low."""

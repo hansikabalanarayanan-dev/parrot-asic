@@ -74,6 +74,7 @@ def programs():
     add("jtag", P.jtag(0, 1, 2, 3), 6, "5 MHz"); add("swd", P.swd(0, 1), 6, "5 MHz"); add("ws2812", P.ws2812(0), 24, "800 kbit/s")
     add("i2s", P.i2s(0, 1, 2), 10, "96 kHz stereo"); add("onewire", P.onewire(0), 360, "standard speed")
     add("can_tx", P.can_tx(0), 60, "1 Mbit/s"); add("can_rx", P.can_rx(0), 60, "1 Mbit/s", "edge"); add("can_ack", P.can_ack(0, 1), 120, "500 kbit/s", "edge")
+    add("can_share", P.can_share(0, 1), 12, "1 Mbit/s")
     add("dali_tx", P.dali_tx(0), 25000, "1200 bit/s"); add("dali_rx", P.dali_rx(0), 781, "1200 bit/s")
     add("nec_tx", P.nec_tx(0), 789, "38 kHz carrier"); add("nec_rx", P.nec_rx(0), 50640, "standard speed")
     add("usb_tx", P.usb_tx(0, 1), 40, "1.5 Mbit/s"); add("usb_rx", P.usb_rx(0, 1), 40, "1.5 Mbit/s", "edge"); add("usb_reset", P.usb_reset(0, 1), None, "")

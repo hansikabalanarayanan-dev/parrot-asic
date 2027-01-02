@@ -1,4 +1,4 @@
-"""Turn CAN frames into wire bits (standard format) and back (standard and extended). The host does this; the chip only times bits."""
+"""Turn CAN frames into wire bits and back. The host does this; the chip only times bits."""
 
 def crc15(bits):
     r = 0
@@ -28,6 +28,16 @@ def encode(ident, data):
     wire = _stuff(body + _bits(crc15(body), 15)) + [1, 1, 1] + [1] * 7      # delimiter, ACK, delimiter, end
     wire += [1] * (-len(wire) % 8)
     return [int("".join(map(str, wire[i:i + 8])), 2) for i in range(0, len(wire), 8)]
+
+def share(ident, data, long=False):
+    """Bytes for protocols.can_share: whole bytes after the first piece, bits in the first piece minus one, then the bits, highest first.
+    They stop before the acknowledge bit. long = a 29-bit identifier. On the wire, the lower identifier goes first."""
+    if not 0 <= ident < (1 << 29 if long else 0x800) or len(data) > 8: raise ValueError("11- or 29-bit identifier, at most 8 bytes")
+    head = _bits(ident >> 18, 11) + [1, 1] + _bits(ident & 0x3FFFF, 18) + [0, 0, 0] if long else _bits(ident, 11) + [0, 0, 0]
+    body = [0] + head + _bits(len(data), 4) + [b for d in data for b in _bits(d, 8)]
+    wire = _stuff(body + _bits(crc15(body), 15)) + [1]; first = (len(wire) - 1) % 8 + 1
+    wire = wire[:first] + [1] * (8 - first) + wire[first:]
+    return [len(wire) // 8 - 1, first - 1] + [int("".join(map(str, wire[i:i + 8])), 2) for i in range(0, len(wire), 8)]
 
 def decode(raw):
     """Bytes from protocols.can_rx -> dict(id, data, acked), or None if the frame is damaged."""

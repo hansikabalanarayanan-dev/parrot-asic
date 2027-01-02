@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Parrot tests. The outside devices are written independently of the chip's programs."""
-import json, os, random, sys, zlib
+import json, os, random, re, sys, zlib
 from pathlib import Path
 import cocotb, cocotb.utils
 from cocotb.clock import Clock
@@ -1343,3 +1343,119 @@ async def test_can_reader_rejects_any_flipped_bit(dut):
         for i in range(len(wire.rstrip("1"))):
             bad = wire[:i] + "10"[int(wire[i])] + wire[i + 1:]
             assert can_frame.decode([int(bad[k:k + 8], 2) for k in range(0, len(bad), 8)]) is None, f"flipped bit {i} accepted"
+
+def can_bits(ident, data, long=False):
+    """One frame as the standard has it, from the start bit to the checksum, stuff bits included. Written apart from tools/can_frame.py."""
+    f = (f"0{ident >> 18:011b}11{ident & 0x3FFFF:018b}000" if long else f"0{ident:011b}000") + f"{len(data):04b}" + "".join(f"{b:08b}" for b in data)
+    r, out = int(f + "0" * 15, 2), ""
+    for i in range(len(f) + 14, 14, -1):
+        if r >> i & 1: r ^= 0b1100010110011001 << i - 15
+    for x in f + f"{r:015b}":
+        out += x
+        if out[-5:] in ("00000", "11111"): out += "10"[int(x)]
+    return out
+
+class CanWire:
+    """Low if anyone pulls low. The chip sits behind a transceiver that needs some time in each direction."""
+    def __init__(s, c, tx, rx, delay): s.c, s.tx, s.rx, s.delay, s.nodes, s.chip, s.level = c, tx, rx, delay, [], 1, 1; c.drive(rx, 1); s.t = cocotb.start_soon(s.ear())
+    def update(s):
+        new = int(s.chip and all(n.v for n in s.nodes))
+        if new != s.level: s.level = new; cocotb.start_soon(s.later(new))
+    async def later(s, v): await ns(s.delay); s.c.drive(s.rx, v)
+    async def ear(s):
+        while True: await s.c.edge(s.tx); cocotb.start_soon(s.hear(s.c.bus(s.tx)))
+    async def hear(s, v): await ns(s.delay); s.chip = v; s.update()
+
+class CanNode:
+    """A whole CAN node that wants to send the frames in todo. Like a real controller it cuts each bit into 20 steps, follows the edges of
+    others, waits for 11 quiet bits, gives way to a lower identifier and tries again, and checks and acknowledges what others send."""
+    def __init__(s, wire, bit): s.w, s.step, s.todo, s.log, s.lost, s.v = wire, bit / 20, [], [], 0, 1; wire.nodes.append(s); s.t = cocotb.start_soon(s.run())
+    async def one(s, v):
+        s.v = v; s.w.update(); k, seen, old = 0, None, s.w.level
+        while k < 20:
+            await ns(s.step); k += 1; new = s.w.level
+            if old and not new and v: k = max(0, k - 3) if k <= 15 else min(20, k + 3)
+            if k >= 15 and seen is None: seen = new
+            old = new
+        return seen
+    async def run(s):
+        while True:
+            quiet = 0
+            while quiet < 11: quiet = quiet + 1 if await s.one(1) else 0
+            while s.w.level and not s.todo: await ns(s.step)
+            mine = can_bits(*s.todo[0]) if s.todo else None; raw, bits, run, need = "", "", 0, 19
+            while len(bits) < need or run == 5:
+                v = int(mine[len(raw)]) if mine else 1; x = await s.one(v); raw += str(x)
+                if mine and x != v:
+                    assert v and len(bits) <= (32 if bits[12:14] == "11" else 12), f"bit {len(raw)} of a frame was disturbed: {raw}"
+                    mine = None; s.lost += 1                # a more important frame: only listen from here on
+                if run == 5: assert raw[-1] != raw[-2], f"six equal bits: {raw}"; run = 1; continue
+                run = run + 1 if raw[-1] == raw[-2:-1] else 1; bits += str(x)
+                if len(bits) == 19 and bits[13] == "1": need = 39
+                elif len(bits) == need and need < 40 and len(bits) in (19, 39) and not (need == 19 and bits[13] == "1"): need += 15 + 8 * int(bits[-4:], 2)
+            r = int(bits, 2)
+            for i in range(len(bits) - 1, 14, -1):
+                if r >> i & 1: r ^= 0b1100010110011001 << i - 15
+            assert r == 0 and await s.one(1), "damaged frame"
+            assert not await s.one(1 if mine else 0), "nobody acknowledged"
+            long = bits[13] == "1"; h = 39 if long else 19
+            s.log.append((int(bits[1:12] + bits[14:32] if long else bits[1:12], 2), [int(bits[k:k + 8], 2) for k in range(h, len(bits) - 15, 8)], long))
+            if mine: s.todo.pop(0)
+
+@cocotb.test(skip=GATES)       # tests a program, not the chip, and the official run has little time left
+async def test_can_shared_bus(dut):
+    """Three nodes want the bus at once: the chip and two models. The most important frame must go first, unharmed, and the others try again."""
+    import can_frame
+    c = await boot(dut); c.half = 70
+    for khz, count in ((125, 1), (500, 5), (1000, 5)):
+        tx, rx = rnd.sample(range(8), 2); bit = 1e6 / khz; per = CLK_HZ // (5000 * khz); dut.ext_oe.value = c.oe = 0
+        await c.wr(1, 0); await c.load(0, P.can_share(rx, tx), per, 1 << tx, rx); await c.load(1, P.can_rx(rx), 5 * per, 0, trap=(rx, None, 0))
+        wire = CanWire(c, tx, rx, rnd.uniform(20, 100)); nodes = [CanNode(wire, bit * k) for k in rnd.sample((.996, 1, 1.004), 2)]
+        family = rnd.randrange(0x10, 0x7E0) & 0x7F0; used = set()     # identifiers that differ late, short and long ones mixed
+        def pick(top=None):
+            while True:
+                long = rnd.random() < .4; i = family + rnd.randrange(16) if top is None else top
+                f = (i << 18 | rnd.choice((0, 0x3FFFF, rnd.randrange(1 << 18))) if long else i, [rnd.choice((0, 255, rnd.randrange(256))) for _ in range(rnd.randrange(9))], long)
+                if f[::2] not in used: used.add(f[::2]); return f
+        ours = [next(f for f in iter(pick, None) if len(f[1]) > 3 and not f[2])] + [pick() for _ in range(count - 1)] + [pick(1)]; theirs = [[pick(0)] + [pick() for _ in range(count)], [pick() for _ in range(count + 1)]]
+        for f in ours:
+            n, k, *b = can_frame.share(*f); b = "".join(f"{x:08b}" for x in b); assert b[:k + 1] + b[8:] == can_bits(*f) + "1" and n == len(b) // 8 - 1
+        # what the standard says must happen: every time the wire is free, the lowest identifier of those waiting
+        line = [list(theirs[0]), list(theirs[1]), list(ours)]; want, gave_way, first = [], 0, True
+        while any(line):
+            k = min((k for k in range(3) if line[k]), key=lambda k: can_bits(*line[k][0])); gave_way += k < 2 and bool(line[2]) and not first
+            want.append(line[k].pop(0)); first = False
+        for n, t in zip(nodes, theirs): n.todo += t
+        raw, at, lost, done, heard, noted = [], 0, 0, 0, 0, khz > 500; todo = [can_frame.share(*f) for f in ours]; queue = lambda: [b for f in todo[done:] for b in f]
+        await c.wr(1, 2)
+        while wire.level: await ns(bit)
+        await c.wr(1, 3)                                        # the first frame is already on its way
+        while len(nodes[0].log) < len(want) or done < len(ours):
+            if c.d.uo_out.value[2]:                             # halted: we gave way. Start again with the same frame
+                assert (await c.rd(2))[0] & 0x35 == 0x05, "late, or stopped without the flag"
+                lost += 1; at = 0; await c.wr(1, 2); await c.wr(1, 3)
+            n = (await c.rd(0x15))[0]
+            if n & 7: assert not (await c.rd(0x13))[0] & 1, "not acknowledged"; at -= len(todo[done]); done += 1
+            if more := queue()[at:at + 4 - (n >> 4)]: await c.wr(0x13, *more); at += len(more)
+            if n := (await c.rd(0x1D))[0] & 7: raw += await c.rd(0x1B, n)
+            if len(nodes[0].log) > heard:
+                f = want[heard]; heard += 1
+                if f in ours and not f[2] and not noted: noted = True; await ns(3 * bit); c.note("can", dict(can_rx=rx), dict(id=f[0], data=f[1], acked=True), nominal_bitrate=khz * 1000)
+                c.mark()
+        for _ in range(8): raw += await c.recv(1)
+        assert nodes[0].log == nodes[1].log == want, f"{khz} kbit/s, order on the wire: {nodes[0].log}, should be {want}"
+        assert lost == gave_way, f"gave way {lost} times, should be {gave_way}"
+        # the second engine heard all of it, our own frames too
+        parts = [p for p in re.split("1{10,}", "".join(f"{b:08b}" for b in raw)) if p]; got = [can_frame.decode([int((p + "1" * 20)[k:k + 8], 2) for k in range(0, len(p) + 8, 8)]) for p in parts]
+        assert got == [dict(id=i, data=d, acked=True) for i, d, _ in want], got
+        dut._log.info(f"{khz} kbit/s: {len(want)} frames in the right order, the chip gave way {lost} times")
+        for n in nodes: n.t.cancel()
+        # alone on the wire: nobody acknowledges, and the chip says so
+        wire.nodes.clear(); f = ours[0]; b = can_frame.share(*f); await c.wr(1, 0); await c.wr(1, 1); await c.send(0, *b[:2]); await ns(30 * bit)
+        await c.send(0, *b[2:]); assert (await c.recv(0))[0] & 1, "who acknowledged?"
+        assert (await c.rd(2))[0] == 0
+        # the host falls silent in the middle of a frame: let go of the wire, never hold it low
+        b = can_frame.share(0x555, [0] * 8); await c.send(0, *b[:6]); await ns(60 * bit); assert (await c.rd(2))[0] == 5 and c.bus(tx), "starved"
+        # wire stuck low: wait for ever. Wire stuck high (no transceiver, say): stop within the first bit
+        wire.t.cancel(); c.drive(rx, 0); await c.wr(1, 0); await c.wr(1, 1); await c.send(0, *b[:4]); w = cocotb.start_soon(c.edge(tx, 0)); await ns(40 * bit); assert not w.done(), "the wire was busy"
+        c.drive(rx, 1); await w; t = now(); await c.edge(tx, 1); assert now() - t < bit, "should have stopped"; await ns(bit); assert (await c.rd(2))[0] == 5; c.drive(rx, None)
