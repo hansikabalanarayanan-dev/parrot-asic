@@ -44,6 +44,14 @@ jobs:
       - name: The browser page's chip asks a model clock for the time, and sigrok reads the answer
         run: node demo/chip/clock_check.js 1
 
+      - name: Every program keeps every tick (proof for the engine, every path of every program, and a race against the Verilog)
+        run: |
+          pip install yowasp-yosys z3-solver
+          python3 formal/timing.py
+          python3 formal/timing.py --faults
+          python3 tools/timing.py
+          python3 test/timing_check.py 100000
+
       - name: The surprise-protocol exam and Ethernet, read by sigrok and Wireshark
         run: |
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
