@@ -330,6 +330,7 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 | 35 surprise protocols, read by sigrok | A chip that only fits the protocols it was designed around | 35 of 35, 3,500 random messages |
 | 508 recordings of real devices | Blind spots shared by the guesser and our simulator | See the exam above |
 | Formal proofs of the engine | Programs nobody thought to test | All pass |
+| Timing proof of every program | A rare path that is one clock too slow | All keep every tick at full speed |
 | Planted bugs | Weak tests | 65 of 65 caught, after new tests |
 | Official layout and precheck | Anything that can't be manufactured | Pass |
 
@@ -338,6 +339,29 @@ A design and its tests can share the same mistake, so Parrot is checked in ways 
 **Outside software gets a vote.** The decoders from sigrok, a widely used logic analyzer project, share no code with Parrot. They read its UART, SPI, I2C, WS2812, JTAG, SWD, 1-Wire, CAN, TV remote, USB, I2S and DALI signals and must recover exactly what was sent. If a tenth of any signal is frozen, the comparison fails, as it should. PS/2 is not included because Parrot only listens to it.
 
 **The proofs cover every program.** They assume only that the host keeps the tick length fixed at two or more clocks. Then an engine never reads an empty queue or overfills a full one, `@` never fires early, a missed tick is always reported and never falsely, and a stopped engine drives nothing.
+
+### Proving that every program is on time
+
+A test can only show that the timing was right on the paths it happened to take. A rare path, such as a stuffed bit at the end of a byte, could still be one clock too slow. So we proved it in two halves.
+
+**The engine, for every possible program.** On the chip's own Verilog: an instruction that isn't waiting takes exactly one clock. If a program reaches its next `@` within one tick, that instruction acts exactly on the tick, however early it got there. Nothing except `set` and `out` moves a wire. We also planted ten timing faults in the engine, and the proof failed for all ten, as it should.
+
+**Each program, on every path.** That leaves one question: how long is the longest way from one `@` to the next? A small tool follows every path, with every value the data could have, and counts.
+
+| Program | Shortest tick it can keep | Tick at full speed (60 MHz) |
+|---|---|---|
+| Ethernet, 10 Mbit/s | 3 clocks | 3 clocks |
+| SPI and JTAG, 5 MHz | 4 | 6 |
+| CAN send, 1 Mbit/s | 6 | 60 |
+| CAN acknowledge, 500 kbit/s | 20 | 120 |
+| USB send, 1.5 Mbit/s | 12 | 40 |
+| WS2812 lights | 2 | 24 |
+
+The other programs, including those for the 35 surprise protocols, keep up as well. `python3 tools/timing.py` prints the main list.
+
+**Is the count right?** The tool is our own code, so we raced it against the real Verilog with random data and wires. At the predicted limit, no program ever missed a tick. One clock below it, all 19 programs that have such a limit did. The prediction is exact, not just safe.
+
+The proof has conditions. The host must have the next byte ready, or the "late" flag goes up. Programs whose clock comes from the other side, such as an SPI target, have no ticks to keep. There the tool only reports how quickly they are ready for the next edge. It also counts whole clocks: whether the finished circuit can run at 60 MHz is for the official layout tools, which say it can.
 
 **The planted bugs test the tests.** A script breaks the project in one place at a time and checks that something notices. Five bugs got through at first. The most useful was a broken noise filter: the noise test still passed, because the guesser was quietly cleaning up the noise before the test looked. Another let the CAN reader accept a frame with an illegal bit pattern. New tests now catch all five.
 
@@ -402,6 +426,7 @@ One AI wrote both the design and its tests, which is exactly the situation where
 |---|---|
 | All tests | `cd test && make` (add `SEED=7` for other random data) |
 | Proofs | `pip install yowasp-yosys z3-solver`, then `cd formal && yowasp-sby --yosys yowasp-yosys --smtbmc yowasp-yosys-smtbmc -f engine.sby` |
+| Timing proof | `python3 formal/timing.py`, then `python3 tools/timing.py` |
 | Planted bugs | `python3 tools/mutate.py` |
 | Guesser, simulated | `cd tools && python3 evaluate.py 1000 9091` |
 | 35 surprise protocols | `pip install wasmtime numpy`, then `python3 test/exam/exam.py 20` |

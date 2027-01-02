@@ -32,6 +32,8 @@ python3 test/exam/exam.py 10 --spoil              # damage one spot in each mess
 
 The host always prepares the message and its check sums.
 
+Every program in the exam is also proven to keep its ticks on all paths at the real chip's 60 MHz ([tools/timing.py](../tools/timing.py)). The exam fails if one can't.
+
 **What it does not show**
 - It is sending only. Parrot does not receive these 35 or answer in them, and the guesser does not name them.
 - It shows that the signal is right, not that a real device accepts it. Several of these need other voltages or an outside driver. USB Power Delivery is the clearest case.
